@@ -2,6 +2,7 @@ import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
 import fs from "fs";
 import path from "path";
 import net from "net";
@@ -12,6 +13,7 @@ import { TaskStore } from "./task-store.js";
 import { TaskRunner } from "./task-runner.js";
 import { mockRunner } from "./mock-runner.js";
 import { registerAllTools } from "./register-tools.js";
+import type { Config } from "./config.js";
 
 function checkPortAvailable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -26,6 +28,19 @@ function checkPortAvailable(port: number): Promise<boolean> {
   });
 }
 
+// Track active transports by session ID
+const transports = new Map<string, StreamableHTTPServerTransport>();
+
+function createMcpServer(
+  config: Config,
+  store: TaskStore,
+  taskRunner: TaskRunner,
+): McpServer {
+  const mcpServer = new McpServer({ name: "mcp-to-claude-code", version: "0.1.0" });
+  registerAllTools(mcpServer, config, store, taskRunner);
+  return mcpServer;
+}
+
 async function main(): Promise<void> {
   const config = loadConfig();
 
@@ -36,12 +51,9 @@ async function main(): Promise<void> {
   }
 
   // Create runtime directories
-  const tasksDir = path.join(config.runtimeDir, "tasks");
-  const logsDir = path.join(config.runtimeDir, "logs");
-  const artifactsDir = path.join(config.runtimeDir, "artifacts");
-  fs.mkdirSync(tasksDir, { recursive: true });
-  fs.mkdirSync(logsDir, { recursive: true });
-  fs.mkdirSync(artifactsDir, { recursive: true });
+  for (const dir of ["tasks", "logs", "artifacts"]) {
+    fs.mkdirSync(path.join(config.runtimeDir, dir), { recursive: true });
+  }
 
   // Init SQLite
   const dbPath = path.join(config.runtimeDir, "tasks.db");
@@ -53,10 +65,6 @@ async function main(): Promise<void> {
   const runners = new Map([["mock", mockRunner]]);
   const taskRunner = new TaskRunner(store, runners, config.maxConcurrent);
 
-  // Create MCP server
-  const mcpServer = new McpServer({ name: "mcp-to-claude-code", version: "0.1.0" });
-  registerAllTools(mcpServer, config, store, taskRunner);
-
   // Create Express app
   const app = express();
   app.use(express.json());
@@ -64,9 +72,36 @@ async function main(): Promise<void> {
   // POST /mcp handler
   app.post("/mcp", async (req, res) => {
     try {
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      // Check for existing session
+      const sessionId = req.headers["mcp-session-id"] as string | undefined;
+
+      if (sessionId && transports.has(sessionId)) {
+        // Route to existing session transport
+        const transport = transports.get(sessionId)!;
+        await transport.handleRequest(req, res, req.body);
+        return;
+      }
+
+      // New session: create transport + server
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: () => randomUUID(),
+      });
+
+      // Track transport by session ID once it's available
+      transport.onclose = () => {
+        if (transport.sessionId) {
+          transports.delete(transport.sessionId);
+        }
+      };
+
+      const mcpServer = createMcpServer(config, store, taskRunner);
       await mcpServer.connect(transport);
-      await transport.handleRequest(req, res);
+      await transport.handleRequest(req, res, req.body);
+
+      // Store the transport after handling (session ID is set during initialize)
+      if (transport.sessionId) {
+        transports.set(transport.sessionId, transport);
+      }
     } catch (err) {
       console.error("MCP request error:", err);
       if (!res.headersSent) {
@@ -75,7 +110,20 @@ async function main(): Promise<void> {
     }
   });
 
-  // GET /health handler
+  // DELETE /mcp handler — session termination
+  app.delete("/mcp", async (req, res) => {
+    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    if (sessionId && transports.has(sessionId)) {
+      const transport = transports.get(sessionId)!;
+      await transport.close();
+      transports.delete(sessionId);
+      res.status(200).end();
+    } else {
+      res.status(404).json({ error: "Session not found" });
+    }
+  });
+
+  // GET /health handler (non-MCP)
   app.get("/health", (_req, res) => {
     res.json({ status: "ok", version: "0.1.0" });
   });
@@ -89,6 +137,11 @@ async function main(): Promise<void> {
   // Graceful shutdown
   const shutdown = () => {
     console.log("Shutting down...");
+    // Close all active transports
+    for (const transport of transports.values()) {
+      transport.close().catch(() => {});
+    }
+    transports.clear();
     server.close(() => {
       db.close();
       process.exit(0);

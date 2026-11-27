@@ -38,6 +38,14 @@
     "health_endpoint": "PASS — GET /health returns {\"status\":\"ok\",\"version\":\"0.1.0\"}",
     "graceful_shutdown": "PASS — SIGTERM triggers clean db.close() and server.close()"
   },
+  "http_end_to_end": {
+    "mcp_client_connect": "PASS — StreamableHTTPClientTransport connects, protocol 2025-11-25",
+    "tools_list_via_http": "PASS — 7 tools returned via HTTP POST to /mcp",
+    "claude_health_via_http": "PASS — Health: healthy, Claude: true, Hermes: true",
+    "task_create_via_http": "PASS — Task created with CREATED status",
+    "task_execution_via_http": "PASS — After 1.5s mock wait: EXECUTION_COMPLETED",
+    "result_retrieval_via_http": "PASS — Result summary returned with mock data"
+  },
   "model_usage": {
     "claude_code_invocations": 0,
     "hermes_invocations": 0,

@@ -16,7 +16,7 @@ Available via Google Drive. Not required for P1. Using synthetic test data.
 Independent npm project with pinned @modelcontextprotocol/sdk. No imports from Hermes node_modules.
 
 ## DECISION-006: MCP SDK v1.32.x
-Using latest official SDK. Streamable HTTP transport per 2026-07-28 spec revision. No protocol-level sessions.
+Using latest official SDK. Streamable HTTP transport. SDK supports protocol versions up to 2025-11-25.
 
 ## DECISION-007: SQLite WAL Mode
 WAL mode for concurrent reads during async task execution.
@@ -26,3 +26,9 @@ Using SDK's InMemoryTransport for integration tests to avoid HTTP overhead and p
 
 ## DECISION-009: Express for HTTP
 Express wraps the StreamableHTTPServerTransport. Minimal middleware. Bound to 127.0.0.1 only.
+
+## DECISION-010: Session-Per-Client Transport Architecture
+MCP SDK v1.32.x requires session-based initialization (protocol 2025-11-25).
+Each client creates a new McpServer + StreamableHTTPServerTransport pair with a generated session ID.
+Subsequent requests include Mcp-Session-Id header and are routed to the correct transport.
+Session cleanup occurs on transport close or server shutdown.
