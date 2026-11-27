@@ -1,0 +1,32 @@
+{
+  "name": "mcp-to-claude-code",
+  "version": "0.1.0",
+  "description": "MCP server that bridges ChatGPT to Claude Code",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "better-sqlite3": "^11.7.0",
+    "express": "^4.21.0",
+    "uuid": "^11.0.0",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "*",
+    "@types/express": "*",
+    "@types/node": "^22.0.0",
+    "@types/uuid": "*",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}
