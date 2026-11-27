@@ -1,0 +1,41 @@
+# PROPOSED — Do not apply without owner approval
+# Intended Hermes profile for IUCos execution
+
+# Profile name: iucos-executor
+description: "IUCos execution agent — restricted workspace for MCP task execution"
+description_auto: false
+
+model:
+  default: deepseek-v4-flash
+  provider: deepseek
+
+agent:
+  max_turns: 30
+  gateway_timeout: 300
+  api_max_retries: 2
+  tool_use_enforcement: auto
+  reasoning_effort: false
+  verbose: false
+
+terminal:
+  backend: local
+  timeout: 120
+  persistent_shell: false
+
+toolsets:
+  - hermes-cli
+
+web:
+  backend: ""
+  search_backend: ""
+
+browser:
+  engine: none
+
+file_read_max_chars: 100000
+tool_output:
+  max_bytes: 50000
+  max_lines: 2000
+
+# IMPORTANT: Workspace must be restricted to project runtime directory
+# workspace: /Users/eb/Projects/mcp-to-claude-code/runtime/hermes-workspace
