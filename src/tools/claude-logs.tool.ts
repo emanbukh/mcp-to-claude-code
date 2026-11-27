@@ -1,9 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TaskStore } from "../task-store.js";
+import { ProjectAuth } from "../auth.js";
 import { redactSecrets } from "../security.js";
 
-export function registerLogsTool(server: McpServer, store: TaskStore): void {
+export function registerLogsTool(server: McpServer, store: TaskStore, auth: ProjectAuth): void {
   server.tool(
     "claude_logs",
     "Retrieve execution logs for a task. Supports pagination via offset and limit.",
@@ -32,6 +33,18 @@ export function registerLogsTool(server: McpServer, store: TaskStore): void {
             {
               type: "text" as const,
               text: JSON.stringify({ error: `Task not found: ${params.task_id}` }, null, 2),
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      if (!auth.isAuthorized(task.project_id)) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ error: `Project not authorized: ${task.project_id}` }, null, 2),
             },
           ],
           isError: true,

@@ -2,11 +2,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TaskStore } from "../task-store.js";
 import { TaskRunner } from "../task-runner.js";
+import { ProjectAuth } from "../auth.js";
 
 export function registerCancelTool(
   server: McpServer,
   store: TaskStore,
-  runner: TaskRunner
+  runner: TaskRunner,
+  auth: ProjectAuth
 ): void {
   server.tool(
     "claude_cancel",
@@ -20,6 +22,20 @@ export function registerCancelTool(
         .describe("Optional reason for cancellation"),
     },
     async (params) => {
+      // Auth check: verify the task's project is authorized
+      const task = store.getTask(params.task_id);
+      if (task && !auth.isAuthorized(task.project_id)) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ error: `Project not authorized: ${task.project_id}` }, null, 2),
+            },
+          ],
+          isError: true,
+        };
+      }
+
       const cancelled = runner.cancel(params.task_id, params.reason);
 
       const response = {

@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { Config } from "../config.js";
 import { TaskStore } from "../task-store.js";
+import { ProjectAuth } from "../auth.js";
 import { validatePath } from "../security.js";
 import { redactSecrets } from "../security.js";
 
@@ -25,7 +26,7 @@ function isBlockedFilename(filename: string): boolean {
   return false;
 }
 
-export function registerFilesTool(server: McpServer, config: Config, store: TaskStore): void {
+export function registerFilesTool(server: McpServer, config: Config, store: TaskStore, auth: ProjectAuth): void {
   const artifactsDir = path.join(config.runtimeDir, "artifacts");
 
   server.tool(
@@ -55,6 +56,18 @@ export function registerFilesTool(server: McpServer, config: Config, store: Task
     },
     async (params) => {
       try {
+        if (!auth.isAuthorized(params.project_id)) {
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify({ error: `Project not authorized: ${params.project_id}` }, null, 2),
+              },
+            ],
+            isError: true,
+          };
+        }
+
         const isReadMode = params.mode === "read" || params.read;
 
         if (isReadMode) {

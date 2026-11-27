@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Config } from "./config.js";
 import { TaskStore } from "./task-store.js";
 import { TaskRunner } from "./task-runner.js";
+import { ProjectAuth } from "./auth.js";
 import { registerHealthTool } from "./tools/claude-health.tool.js";
 import { registerTaskTool } from "./tools/claude-task.tool.js";
 import { registerStatusTool } from "./tools/claude-status.tool.js";
@@ -14,13 +15,14 @@ export function registerAllTools(
   server: McpServer,
   config: Config,
   store: TaskStore,
-  runner: TaskRunner
+  runner: TaskRunner,
+  auth: ProjectAuth
 ): void {
   registerHealthTool(server, config, store);
-  registerTaskTool(server, store, runner);
-  registerStatusTool(server, store);
-  registerResultTool(server, store);
-  registerCancelTool(server, store, runner);
-  registerLogsTool(server, store);
-  registerFilesTool(server, config, store);
+  registerTaskTool(server, store, runner, auth);
+  registerStatusTool(server, store, auth);
+  registerResultTool(server, store, auth);
+  registerCancelTool(server, store, runner, auth);
+  registerLogsTool(server, store, auth);
+  registerFilesTool(server, config, store, auth);
 }

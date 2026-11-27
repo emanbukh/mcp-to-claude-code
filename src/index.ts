@@ -13,6 +13,7 @@ import { TaskStore } from "./task-store.js";
 import { TaskRunner } from "./task-runner.js";
 import { mockRunner } from "./mock-runner.js";
 import { registerAllTools } from "./register-tools.js";
+import { ProjectAuth } from "./auth.js";
 import { isAllowedOrigin, isAllowedHost, redactSecrets } from "./security.js";
 import type { Config } from "./config.js";
 
@@ -39,9 +40,10 @@ function createMcpServer(
   config: Config,
   store: TaskStore,
   taskRunner: TaskRunner,
+  auth: ProjectAuth,
 ): McpServer {
   const mcpServer = new McpServer({ name: "mcp-to-claude-code", version: "0.1.0" });
-  registerAllTools(mcpServer, config, store, taskRunner);
+  registerAllTools(mcpServer, config, store, taskRunner, auth);
   return mcpServer;
 }
 
@@ -64,8 +66,12 @@ async function main(): Promise<void> {
   const db = new Database(dbPath);
   initDatabase(db);
 
-  // Create TaskStore and runners
+  // Create TaskStore, auth, and runners
   const store = new TaskStore(db);
+  const auth = new ProjectAuth(db);
+  if (!auth.getProject("iucos")) {
+    auth.registerProject({ project_id: "iucos", name: "IUCos", owner: "local" });
+  }
   const runners = new Map([["mock", mockRunner]]);
   const taskRunner = new TaskRunner(store, runners, config.maxConcurrent);
 
@@ -146,7 +152,7 @@ async function main(): Promise<void> {
         }
       };
 
-      const mcpServer = createMcpServer(config, store, taskRunner);
+      const mcpServer = createMcpServer(config, store, taskRunner, auth);
       await mcpServer.connect(transport);
       await transport.handleRequest(req, res, req.body);
 

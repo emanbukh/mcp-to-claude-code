@@ -97,7 +97,7 @@ describe("TaskStore", () => {
         instructions: "Different instructions",
         idempotency_key: "key-abc-123",
       })
-    ).toThrow(/different objective/i);
+    ).toThrow(/Idempotency key conflict/i);
   });
 
   it("project-scoped idempotency: same key different projects = different tasks", () => {

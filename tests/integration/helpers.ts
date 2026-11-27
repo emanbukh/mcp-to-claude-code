@@ -7,6 +7,7 @@ import { TaskStore } from "../../src/task-store.js";
 import { TaskRunner } from "../../src/task-runner.js";
 import { mockRunner } from "../../src/mock-runner.js";
 import { registerAllTools } from "../../src/register-tools.js";
+import { ProjectAuth } from "../../src/auth.js";
 import type { Config } from "../../src/config.js";
 import fs from "fs";
 import path from "path";
@@ -50,9 +51,18 @@ export async function createTestContext(): Promise<TestContext> {
     logLevel: "info",
   };
 
+  // Project auth
+  const auth = new ProjectAuth(db);
+  // Register test projects used in integration tests
+  for (const proj of ["test-proj", "persist-proj", "iucos", "proj-restart", "proj-1", "proj-wrong"]) {
+    if (!auth.getProject(proj)) {
+      auth.registerProject({ project_id: proj, name: proj, owner: "test" });
+    }
+  }
+
   // MCP server
   const mcpServer = new McpServer({ name: "mcp-test", version: "0.1.0" });
-  registerAllTools(mcpServer, config, store, runner);
+  registerAllTools(mcpServer, config, store, runner, auth);
 
   // In-memory transport
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

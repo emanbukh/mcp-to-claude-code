@@ -2,11 +2,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TaskStore } from "../task-store.js";
 import { TaskRunner } from "../task-runner.js";
+import { ProjectAuth } from "../auth.js";
 
 export function registerTaskTool(
   server: McpServer,
   store: TaskStore,
-  runner: TaskRunner
+  runner: TaskRunner,
+  auth: ProjectAuth
 ): void {
   server.tool(
     "claude_task",
@@ -56,6 +58,14 @@ export function registerTaskTool(
           };
         }
 
+        // Project authorization check
+        if (!auth.isAuthorized(params.project_id)) {
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify({ error: `Project not authorized: ${params.project_id}` }) }],
+            isError: true,
+          };
+        }
+
         // R2-006: Reject unavailable execution modes before creating the task
         const SUPPORTED_MODES = new Set(["mock"]);
         if (!SUPPORTED_MODES.has(params.execution_mode)) {
@@ -80,6 +90,7 @@ export function registerTaskTool(
           retry_limit: params.retry_limit,
           budget_usd: params.budget_usd,
           risk_classification: params.risk_classification,
+          protocol_version: params.protocol_version,
           idempotency_key: params.idempotency_key,
         });
 

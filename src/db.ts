@@ -83,11 +83,25 @@ export function initDatabase(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_artifacts_task    ON artifacts (task_id);
     CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts (project_id);
+
+    CREATE TABLE IF NOT EXISTS projects (
+      project_id  TEXT PRIMARY KEY,
+      name        TEXT NOT NULL,
+      owner       TEXT NOT NULL DEFAULT 'local',
+      created_at  TEXT NOT NULL,
+      active      INTEGER NOT NULL DEFAULT 1
+    );
   `);
 
   // Add risk_classification column if missing (migration-safe)
   const cols = db.pragma("table_info(tasks)") as Array<{ name: string }>;
   if (!cols.some((c) => c.name === "risk_classification")) {
     db.exec("ALTER TABLE tasks ADD COLUMN risk_classification TEXT NOT NULL DEFAULT 'low'");
+  }
+  if (!cols.some((c) => c.name === "request_fingerprint")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN request_fingerprint TEXT");
+  }
+  if (!cols.some((c) => c.name === "protocol_version")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN protocol_version TEXT NOT NULL DEFAULT '1.0'");
   }
 }

@@ -150,6 +150,16 @@ describe("Integration: MCP Server", () => {
     expect(retrieved!.objective).toBe("Persist me");
   });
 
+  it("rejects task creation for unauthorized project", async () => {
+    const result = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: { project_id: "unauthorized-proj", objective: "test", instructions: "test" },
+    });
+    expect(result.isError).toBe(true);
+    const parsed = parseResult(result) as { error: string };
+    expect(parsed.error).toContain("not authorized");
+  });
+
   it("idempotent task creation returns same task_id", async () => {
     const args = {
       project_id: "test-proj",

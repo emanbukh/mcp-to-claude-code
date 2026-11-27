@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { TaskStore } from "../task-store.js";
+import { ProjectAuth } from "../auth.js";
 
 function safeParseJson(raw: string | null): unknown {
   if (raw === null) return undefined;
@@ -11,7 +12,7 @@ function safeParseJson(raw: string | null): unknown {
   }
 }
 
-export function registerResultTool(server: McpServer, store: TaskStore): void {
+export function registerResultTool(server: McpServer, store: TaskStore, auth: ProjectAuth): void {
   server.tool(
     "claude_result",
     "Retrieve the full result of a completed task including output, artifacts, errors, warnings, and usage statistics.",
@@ -27,6 +28,18 @@ export function registerResultTool(server: McpServer, store: TaskStore): void {
             {
               type: "text" as const,
               text: JSON.stringify({ error: `Task not found: ${params.task_id}` }, null, 2),
+            },
+          ],
+          isError: true,
+        };
+      }
+
+      if (!auth.isAuthorized(task.project_id)) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ error: `Project not authorized: ${task.project_id}` }, null, 2),
             },
           ],
           isError: true,

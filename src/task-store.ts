@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { createHash } from "node:crypto";
 import { v4 as uuidv4 } from "uuid";
 import { TaskStatus } from "./schemas.js";
 
@@ -18,6 +19,7 @@ export interface CreateTaskInput {
   retry_limit?: number;
   budget_usd?: number;
   risk_classification?: string;
+  protocol_version?: string;
 }
 
 export interface TaskRow {
@@ -58,6 +60,8 @@ export interface TaskRow {
   completed_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string | null;
+  protocol_version: string;
+  request_fingerprint: string | null;
 }
 
 export interface LogEntry {
@@ -109,6 +113,27 @@ export class TaskStore {
     this.db = db;
   }
 
+  private computeFingerprint(input: CreateTaskInput): string {
+    const canonical = JSON.stringify({
+      project_id: input.project_id,
+      mission_id: input.mission_id ?? null,
+      parent_task_id: input.parent_task_id ?? null,
+      objective: input.objective,
+      instructions: input.instructions,
+      source_references: input.source_references ?? null,
+      constraints: input.constraints ?? null,
+      acceptance_criteria: input.acceptance_criteria ?? null,
+      required_deliverables: input.required_deliverables ?? null,
+      execution_mode: input.execution_mode ?? "mock",
+      timeout: input.timeout ?? 300,
+      retry_limit: input.retry_limit ?? 0,
+      budget_usd: input.budget_usd ?? null,
+      risk_classification: input.risk_classification ?? "low",
+      protocol_version: input.protocol_version ?? "1.0",
+    });
+    return createHash("sha256").update(canonical).digest("hex");
+  }
+
   createTask(input: CreateTaskInput): CreateTaskResult {
     // Check idempotency key — project-scoped
     if (input.idempotency_key) {
@@ -118,10 +143,10 @@ export class TaskStore {
         )
         .get(input.idempotency_key, input.project_id);
       if (existing) {
-        // Payload conflict detection: if idempotency key exists but objective differs
-        if (existing.objective !== input.objective) {
+        const newFingerprint = this.computeFingerprint(input);
+        if (existing.request_fingerprint && existing.request_fingerprint !== newFingerprint) {
           throw new Error(
-            `Idempotency key "${input.idempotency_key}" already exists for project "${input.project_id}" with a different objective`
+            `Idempotency key conflict: key "${input.idempotency_key}" exists with different request parameters`
           );
         }
         return { task: existing, created: false };
@@ -155,6 +180,8 @@ export class TaskStore {
       retry_count: 0,
       budget_usd: input.budget_usd ?? null,
       risk_classification: input.risk_classification ?? "low",
+      protocol_version: input.protocol_version ?? "1.0",
+      request_fingerprint: this.computeFingerprint(input),
       status: TaskStatus.CREATED,
       created_at: now,
       updated_at: now,
@@ -166,12 +193,14 @@ export class TaskStore {
           task_id, trace_id, idempotency_key, project_id, mission_id, parent_task_id,
           objective, instructions, source_references, constraints, acceptance_criteria,
           required_deliverables, execution_mode, timeout, retry_limit, retry_count,
-          budget_usd, risk_classification, status, created_at, updated_at
+          budget_usd, risk_classification, protocol_version, request_fingerprint,
+          status, created_at, updated_at
         ) VALUES (
           @task_id, @trace_id, @idempotency_key, @project_id, @mission_id, @parent_task_id,
           @objective, @instructions, @source_references, @constraints, @acceptance_criteria,
           @required_deliverables, @execution_mode, @timeout, @retry_limit, @retry_count,
-          @budget_usd, @risk_classification, @status, @created_at, @updated_at
+          @budget_usd, @risk_classification, @protocol_version, @request_fingerprint,
+          @status, @created_at, @updated_at
         )`
       )
       .run(row);
