@@ -1,0 +1,96 @@
+import { describe, it, expect } from "vitest";
+import path from "node:path";
+import { HermesAdapter } from "../../src/adapters/hermes-adapter.js";
+import type { TaskRow } from "../../src/task-store.js";
+
+const SCRIPTS_DIR = path.resolve("scripts");
+
+function makeTask(overrides: Partial<TaskRow> = {}): TaskRow {
+  return {
+    task_id: "task-test-002",
+    trace_id: "trace-test-002",
+    idempotency_key: null,
+    project_id: "proj-test",
+    mission_id: null,
+    parent_task_id: null,
+    objective: "Test objective",
+    instructions: "Do the thing",
+    source_references: null,
+    constraints: null,
+    acceptance_criteria: null,
+    required_deliverables: null,
+    execution_mode: "hermes",
+    timeout: 30,
+    retry_limit: 0,
+    retry_count: 0,
+    budget_usd: null,
+    risk_classification: "low",
+    status: "created",
+    executor: null,
+    summary: null,
+    result: null,
+    artifacts: null,
+    errors: null,
+    warnings: null,
+    usage_input_tokens: null,
+    usage_output_tokens: null,
+    usage_cache_creation_tokens: null,
+    usage_cache_read_tokens: null,
+    usage_cost_usd: null,
+    usage_duration_ms: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    started_at: null,
+    completed_at: null,
+    cancelled_at: null,
+    cancel_reason: null,
+    protocol_version: "1.0",
+    request_fingerprint: null,
+    ...overrides,
+  };
+}
+
+describe("HermesAdapter", () => {
+  it("parses mock hermes stream-json output", async () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/bin/bash",
+      hermesArgs: [path.join(SCRIPTS_DIR, "mock-hermes.sh")],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(true);
+    expect(result.summary).toContain("Analysis complete");
+    expect(result.usage?.input_tokens).toBe(200);
+    expect(result.usage?.cost_usd).toBe(0.0005);
+  });
+
+  it("handles non-zero exit code", async () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/bin/sh",
+      hermesArgs: ["-c", "echo error >&2; exit 1"],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(false);
+  });
+
+  it("handles partial output (no end event)", async () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/bin/echo",
+      hermesArgs: ['{"type":"text","content":"partial"}'],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(true);
+    expect(result.summary).toContain("partial");
+  });
+});

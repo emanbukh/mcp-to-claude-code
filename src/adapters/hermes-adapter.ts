@@ -1,0 +1,86 @@
+import { SubprocessRunner } from "../subprocess-runner.js";
+import type { RunnerResult, ExecutionRunner } from "../task-runner.js";
+import type { TaskRow } from "../task-store.js";
+import { redactSecrets } from "../security.js";
+
+export interface HermesAdapterConfig {
+  hermesPath: string;
+  hermesArgs?: string[];  // override for testing
+  profile?: string;
+  model?: string;
+  maxTurns?: number;
+}
+
+interface HermesStreamEvent {
+  type: string;
+  content?: string;
+  session_id?: string;
+  usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+  cost?: number;
+  duration_ms?: number;
+}
+
+export class HermesAdapter {
+  private config: HermesAdapterConfig;
+  private subprocessRunner: SubprocessRunner;
+
+  constructor(config: HermesAdapterConfig) {
+    this.config = config;
+    this.subprocessRunner = new SubprocessRunner();
+  }
+
+  async execute(task: TaskRow, signal: AbortSignal): Promise<RunnerResult> {
+    const args = this.config.hermesArgs ?? this.buildArgs(task);
+    const result = await this.subprocessRunner.run(this.config.hermesPath, args, {
+      timeout: task.timeout * 1000, killGrace: 3000, signal,
+    });
+
+    if (result.timedOut) return { success: false, summary: `Hermes timed out after ${task.timeout}s`, errors: ["Timeout"], usage: { duration_ms: result.durationMs } };
+    if (result.cancelled) return { success: false, summary: "Hermes cancelled", usage: { duration_ms: result.durationMs } };
+    if (result.exitCode !== 0) return { success: false, summary: `Hermes exited with code ${result.exitCode}`, errors: [redactSecrets(result.stderr || "Non-zero exit")], usage: { duration_ms: result.durationMs } };
+
+    return this.parseStreamOutput(result.stdout, result.durationMs);
+  }
+
+  private parseStreamOutput(stdout: string, durationMs: number): RunnerResult {
+    const lines = stdout.trim().split("\n").filter(Boolean);
+    const events: HermesStreamEvent[] = [];
+    const textParts: string[] = [];
+
+    for (const line of lines) {
+      try {
+        const event = JSON.parse(line) as HermesStreamEvent;
+        events.push(event);
+        if (event.type === "text" && event.content) textParts.push(event.content);
+      } catch { /* skip non-JSON */ }
+    }
+
+    const endEvent = events.find(e => e.type === "end");
+    const startEvent = events.find(e => e.type === "start");
+    const summary = textParts[textParts.length - 1] ?? "Hermes execution completed";
+
+    return {
+      success: true,
+      summary: redactSecrets(summary),
+      result: { hermes_session_id: startEvent?.session_id, text_segments: textParts.length, total_events: events.length },
+      usage: {
+        input_tokens: endEvent?.usage?.input_tokens,
+        output_tokens: endEvent?.usage?.output_tokens,
+        cost_usd: endEvent?.cost,
+        duration_ms: endEvent?.duration_ms ?? durationMs,
+      },
+    };
+  }
+
+  private buildArgs(task: TaskRow): string[] {
+    const args = ["chat", "-q", task.instructions, "--oneshot", "--format", "stream-json"];
+    if (this.config.model) args.push("--model", this.config.model);
+    if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
+    if (task.timeout) args.push("--run-budget", String(task.timeout));
+    return args;
+  }
+
+  toRunner(): ExecutionRunner {
+    return (task, signal) => this.execute(task, signal);
+  }
+}
