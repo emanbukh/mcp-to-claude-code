@@ -1,10 +1,7 @@
 {
-  "generated_at": "2026-11-27T09:36:18.399Z",
-  "server": {
-    "name": "mcp-to-claude-code",
-    "version": "0.1.0"
-  },
+  "generated_at": "2026-11-27T10:18:16.553Z",
   "protocol_version": "2025-11-25",
+  "server": "mcp-to-claude-code",
   "tool_count": 7,
   "tools": [
     {

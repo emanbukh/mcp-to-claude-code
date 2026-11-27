@@ -107,3 +107,35 @@ Unsupported execution modes and protocol versions rejected BEFORE task creation.
 Only `mock` advertised as available in P1. Protocol version "1.0" required.
 CREATED/VALIDATED tasks re-queued on startup reconciliation.
 Rationale: creating tasks that cannot execute wastes storage and confuses status reporting.
+
+## DECISION-024: Project Auth Default-Deny [P2 / R3-001]
+All MCP tool calls require a registered, active project_id. No fallback or guest access.
+`ProjectAuth.isAuthorized()` returns false for any project not in the `projects` table.
+Alternative (allow unknown project IDs with a warning) was rejected: it would re-introduce the original vulnerability where callers could read arbitrary task data under invented project IDs.
+Rationale: defense-in-depth requires that the boundary is enforced unconditionally, not conditionally.
+
+## DECISION-025: Subprocess Runner with Process Groups [P2 / R3-002]
+`spawn()` with `detached: true` creates a new process group for every execution.
+Termination uses `process.kill(-pid, signal)` (negative PID = process group kill).
+Alternative (single-process execFile with AbortController) was rejected: external processes may spawn their own children (e.g., Claude Code spawning Node subprocesses). AbortController can only signal the parent; the negative-PID approach terminates the entire subtree.
+Env filtering excludes everything except PATH, HOME, LANG, TMPDIR plus explicit overrides. Alternative (inherit full process.env) was rejected: it would expose ANTHROPIC_API_KEY, GITHUB_TOKEN, and other secrets to the subprocess environment.
+
+## DECISION-026: Fingerprint Idempotency via SHA-256 [P2 / R3-003]
+Full-payload SHA-256 fingerprint stored as `request_fingerprint` column.
+Fingerprint computed over: objective, instructions, constraints (sorted JSON), budget_usd, timeout, protocol_version.
+Alternative (compare individual fields row by row) was rejected as fragile: adding a new field would require updating the comparison logic. SHA-256 over canonical JSON is self-maintaining.
+On mismatch: throw error (don't silently return stale result). Rationale: a changed payload with the same key is likely a caller bug; loud failure is safer than silent masking.
+
+## DECISION-027: Claude Adapter Args: -p, --output-format json, --no-session-persistence [P2 / P2-B]
+Claude Code's `--output-format json` mode returns a single JSON blob on stdout with result, usage, and metadata.
+`--no-session-persistence` prevents residual conversation state from influencing future invocations.
+`-p <instructions>` passes the full instructions as a single prompt argument.
+Alternative (stdin pipe) was considered but rejected: CLI piping adds complexity and the `-p` flag is the documented non-interactive mode.
+Known limitation: very long instructions may exceed shell argument length limits on some systems; deferred to future work.
+
+## DECISION-028: Hermes stream-json Parsing [P2 / P2-B]
+Hermes `--format stream-json` emits NDJSON (one JSON object per line).
+HermesAdapter collects all `type: "text"` event contents, reads token usage and cost from the `type: "end"` event.
+Non-JSON lines are silently skipped (graceful degradation for mixed output).
+Last `text` segment becomes the task summary; all segments are preserved in `result.text_segments`.
+Alternative (wait for final line only) was rejected: intermediate text events carry useful content that could be surfaced in logs.

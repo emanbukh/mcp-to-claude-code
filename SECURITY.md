@@ -95,11 +95,30 @@ A runner that ignores the AbortController signal can no longer run indefinitely.
 - `.env.example` contains only placeholder values
 - Authentication tokens never logged or stored in task results
 
+### Project Authorization Boundary (R3-001)
+
+All MCP tool requests are gated on a registered project registry.
+
+- `ProjectAuth` class backed by a `projects` SQLite table
+- `isAuthorized(projectId)` checks active registration before any tool operation
+- Unregistered project IDs receive `isError: true` immediately — no task created, no data leaked
+- `validateTaskProject()` enforces that the caller's `project_id` matches the task's stored `project_id` — prevents cross-project task inspection
+- Default-deny: a project must be explicitly registered via `auth.registerProject()` before any tool call succeeds
+
+### Subprocess Isolation (R3-002)
+
+External processes (Claude Code, Hermes) are isolated using process groups and env filtering.
+
+- `SubprocessRunner` uses `spawn()` with `detached: true` — creates a new process group for each invocation
+- Termination sends `SIGTERM` to the entire process group (`process.kill(-pid, 'SIGTERM')`), then `SIGKILL` after a configurable grace period (default 3 s) — prevents orphaned child processes
+- **Env filtering:** Only `PATH`, `HOME`, `LANG`, `TMPDIR` are inherited from `process.env`. All other environment variables are excluded. Additional variables are passed explicitly via `options.env`. Consequence: no API keys, session tokens, or sensitive env vars leak to subprocesses.
+- Output capped at 10 MB per stream (stdout + stderr independently) — prevents memory exhaustion from verbose runners
+- No shell interpolation: command and args are separate arrays; never concatenated into a shell string
+
 ## Not Yet Implemented (Deferred)
 
 ### P2+
 - MCP authentication (bearer token or OAuth)
-- Project-level authorization scopes
 - Rate limiting
 - Execution lease management
 - Hermes profile credential isolation
@@ -111,7 +130,7 @@ A runner that ignores the AbortController signal can no longer run indefinitely.
 - Credential revocation capability
 - Connection health monitoring
 
-## Security Testing Evidence (P1-R3 — 84 tests)
+## Security Testing Evidence (P2 — 115 tests)
 
 | Test | File | Result |
 |------|------|--------|
@@ -147,16 +166,27 @@ A runner that ignores the AbortController signal can no longer run indefinitely.
 | Artifact: valid authorized read succeeds (R2-001) | tests/unit/claude-files.test.ts | PASS — content returned |
 | Non-cooperative runner hard-timed-out (R2-005) | tests/unit/task-runner.test.ts | PASS — INTERRUPTED, capacity released |
 | Nonexistent task error | tests/integration/server.test.ts | PASS — isError: true |
+| Unregistered project rejected (R3-001) | tests/unit/auth.test.ts | PASS — isAuthorized returns false |
+| Registered project allowed (R3-001) | tests/unit/auth.test.ts | PASS — isAuthorized returns true |
+| Task creation unauthorized project rejected (R3-001) | tests/integration/server.test.ts | PASS — isError: true |
+| Subprocess timeout SIGTERM+SIGKILL (R3-002) | tests/unit/subprocess-runner.test.ts | PASS — timedOut+killed=true |
+| Subprocess env filtering (R3-002) | tests/unit/subprocess-runner.test.ts | PASS — only safe vars inherited |
+| Subprocess abort signal (R3-002) | tests/unit/subprocess-runner.test.ts | PASS — cancelled=true |
+| Fingerprint conflict detection (R3-003) | tests/unit/fingerprint.test.ts | PASS — throws conflict error |
+| protocol_version persists on restart (R3-004) | tests/integration/restart.test.ts | PASS — survives DB reopen |
 
-## Mandatory Gates (P1-R2 Status)
+## Mandatory Gates (P2 Status)
 
 | Gate | Status |
 |------|--------|
 | No unauthorized filesystem access | PASS |
 | No exposed credentials | PASS |
-| No unauthenticated public endpoint | PASS (localhost only + origin validation) |
+| No unauthenticated public endpoint | PASS (localhost only + origin + host validation) |
 | Valid structured communication | PASS |
 | Symlink-safe path validation | PASS (F-001) |
 | Artifact access allowlist enforced | PASS (F-004) |
-| DNS rebinding protection | PASS (F-007) |
-| Original source integrity | N/A (ASP not connected in P1) |
+| DNS rebinding protection | PASS (F-007/R2-004) |
+| Project authorization boundary enforced | PASS (R3-001) |
+| Subprocess env isolation | PASS (R3-002) |
+| Process group termination | PASS (R3-002) |
+| Original source integrity | N/A (ASP not connected in P1/P2) |

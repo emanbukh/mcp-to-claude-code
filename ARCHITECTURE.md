@@ -162,6 +162,111 @@ Indexes: `project_id`, `status`, `(idempotency_key, project_id)` UNIQUE, `task_i
 - **Validation**: Zod schemas at every tool boundary
 - **Process**: Executables invoked via execFile with argument arrays (no shell interpolation)
 
+## P2 Architectural Additions
+
+### Project Authorization Flow (R3-001)
+
+All MCP tool calls now pass through a project authorization gate before any task creation or data access:
+
+```
+MCP Tool Call (project_id supplied)
+    |
+    ├── auth.isAuthorized(project_id)?
+    |       No → return { isError: true, "Project not authorized" }
+    |       Yes ↓
+    |
+    ├── [for status/result/cancel/logs/files] auth.validateTaskProject(project_id, task.project_id)?
+    |       No → return { isError: true, "Project mismatch" }
+    |       Yes ↓
+    |
+    └── Proceed with tool operation
+```
+
+The `projects` table in SQLite is the authority. Projects are registered at startup (or dynamically). Default-deny: unregistered project IDs are rejected before any DB read of task data.
+
+### Adapter Layer (P2-B)
+
+Two adapters wrap `SubprocessRunner` to provide live execution:
+
+```
+TaskRunner (execution_mode: "claude" | "hermes")
+    |
+    ├── "claude" → ClaudeAdapter.execute(task, signal)
+    |       |
+    |       └── SubprocessRunner.run(claudePath, ["-p", instructions, "--output-format", "json", ...])
+    |               |
+    |               └── Parse JSON blob → RunnerResult
+    |
+    └── "hermes" → HermesAdapter.execute(task, signal)
+            |
+            └── SubprocessRunner.run(hermesPath, ["chat", "-q", instructions, "--oneshot", "--format", "stream-json", ...])
+                    |
+                    └── Parse NDJSON stream → collect text events → RunnerResult
+```
+
+### Subprocess Lifecycle (R3-002)
+
+Each adapter invocation spawns a detached child process with process group management:
+
+```
+SubprocessRunner.run(command, args, options)
+    |
+    ├── spawn(command, args, { detached: true, stdio: ["ignore","pipe","pipe"], env: safeEnv })
+    |   child.unref()  ← won't block Node exit
+    |
+    ├── setTimeout(terminate("timeout"), options.timeout)
+    ├── signal.addEventListener("abort", terminate("abort"))
+    |
+    ├── [on timeout/abort] →  process.kill(-pid, "SIGTERM")  ← kills process group
+    |                     →  setTimeout(SIGKILL, killGrace)  ← hard kill after grace period
+    |
+    └── child.on("close") → resolve SubprocessResult
+            stdout: Buffer.concat(chunks).toString()
+            timedOut / cancelled / killed flags
+```
+
+### Claude/Hermes Execution Chain
+
+The full execution chain for a live `claude` task:
+
+```
+ChatGPT POST /mcp (claude_task)
+    │
+    ▼
+claude_task tool handler
+    │  auth.isAuthorized("iucos") ✓
+    │  store.createTask({execution_mode:"claude"})
+    │  runner.execute(task_id) fire-and-forget
+    │
+    ▼
+TaskRunner._runTask()
+    │  store.claimTask(CREATED → RUNNING)  ← atomic CAS
+    │  controller = new AbortController()
+    │
+    ▼
+ClaudeAdapter.execute(task, signal)
+    │  SubprocessRunner.run("/usr/local/bin/claude", ["-p", instructions, "--output-format", "json"])
+    │  → child process, new process group, filtered env
+    │
+    ▼
+Claude Code CLI
+    │  Executes task instructions
+    │  Writes JSON result to stdout
+    │
+    ▼
+ClaudeAdapter.parseOutput()
+    │  JSON.parse(stdout) → RunnerResult
+    │  redactSecrets(result.summary)
+    │
+    ▼
+TaskRunner (on completion)
+    │  store.updateStatus(EXECUTION_COMPLETED)
+    │  drainQueue()
+    │
+    ▼
+ChatGPT GET /mcp (claude_result) → structured result
+```
+
 ## Technology Stack
 
 | Component | Technology | Version |

@@ -1,0 +1,283 @@
+{
+  "phase": "P2",
+  "generated_at": "2026-11-27T00:00:00Z",
+  "summary": {
+    "total": 115,
+    "passed": 115,
+    "failed": 0,
+    "skipped": 0,
+    "suites": 15,
+    "duration_s": 13.69
+  },
+  "suites": [
+    {
+      "file": "tests/unit/security.test.ts",
+      "suite": "validatePath",
+      "tests": [
+        "rejects path traversal (../../etc/passwd)",
+        "rejects URL-encoded traversal (%2e%2e)",
+        "rejects paths outside allowed directories",
+        "allows paths within allowed directory",
+        "rejects symlink pointing outside allowed directory",
+        "rejects path under a symlinked parent that escapes"
+      ],
+      "finding": "F-001"
+    },
+    {
+      "file": "tests/unit/security.test.ts",
+      "suite": "redactSecrets",
+      "tests": [
+        "redacts OpenAI API keys",
+        "redacts GitHub PATs",
+        "redacts Bearer tokens",
+        "preserves non-secret text"
+      ],
+      "finding": "general"
+    },
+    {
+      "file": "tests/unit/artifacts.test.ts",
+      "suite": "Artifact access boundaries (F-004)",
+      "tests": [
+        "registers an artifact and retrieves it",
+        "cross-project isolation: project A cannot see project B artifacts",
+        "getArtifactByPath returns undefined for unregistered paths",
+        "blocked file extensions are identified correctly"
+      ],
+      "finding": "F-004"
+    },
+    {
+      "file": "tests/unit/http-hardening.test.ts",
+      "suite": "HTTP transport hardening (F-007)",
+      "tests": [
+        "origin validation > allows requests with no origin header",
+        "origin validation > allows localhost origins",
+        "origin validation > allows 127.0.0.1 origins",
+        "origin validation > allows ::1 (IPv6 localhost)",
+        "origin validation > rejects external origins",
+        "origin validation > rejects malformed origins",
+        "host validation (R2-004) > accepts localhost",
+        "host validation (R2-004) > accepts 127.0.0.1:3000",
+        "host validation (R2-004) > accepts localhost:3000",
+        "host validation (R2-004) > rejects undefined host",
+        "host validation (R2-004) > rejects external hostnames"
+      ],
+      "finding": "F-007/R2-004"
+    },
+    {
+      "file": "tests/unit/schemas.test.ts",
+      "suite": "TaskRequestSchema / RunnerResultSchema / HealthResponseSchema",
+      "tests": [
+        "TaskRequestSchema — new fields (F-005) > accepts risk_classification enum values",
+        "TaskRequestSchema — new fields (F-005) > defaults risk_classification to low",
+        "TaskRequestSchema — new fields (F-005) > defaults protocol_version to 1.0",
+        "TaskRequestSchema — new fields (F-005) > rejects invalid risk_classification",
+        "RunnerResultSchema > validates a successful runner result",
+        "RunnerResultSchema > rejects result missing success field",
+        "HealthResponseSchema > accepts valid health response"
+      ],
+      "finding": "F-005"
+    },
+    {
+      "file": "tests/unit/claude-files.test.ts",
+      "suite": "claude_files authorization (R2-001)",
+      "tests": [
+        "rejects missing project_id with error",
+        "rejects missing task_id on read mode with error",
+        "rejects unregistered artifact with error",
+        "rejects wrong project_id with error",
+        "rejects wrong task_id with error",
+        "rejects symlink escape via artifact path",
+        "rejects artifact modified after registration (sha256 mismatch)",
+        "valid authorized artifact retrieval returns content"
+      ],
+      "finding": "R2-001"
+    },
+    {
+      "file": "tests/unit/claude-health.test.ts",
+      "suite": "checkClaudeAvailable / checkHermesAvailable",
+      "tests": [
+        "checkClaudeAvailable > detects claude at /Users/eb/.local/bin/claude",
+        "checkClaudeAvailable > reports unavailable for /nonexistent/claude",
+        "checkHermesAvailable > detects hermes at /Users/eb/.local/bin/hermes",
+        "checkHermesAvailable > reports unavailable for /nonexistent/hermes"
+      ],
+      "finding": "general"
+    },
+    {
+      "file": "tests/unit/task-store.test.ts",
+      "suite": "TaskStore",
+      "tests": [
+        "creates a task and retrieves it",
+        "prevents duplicate with same idempotency_key and same objective",
+        "detects payload conflict on idempotency key reuse with different objective",
+        "project-scoped idempotency: same key different projects = different tasks",
+        "getQueuedTasks returns QUEUED tasks in FIFO order",
+        "claimTask atomically claims a task"
+      ],
+      "finding": "F-002/R2-003"
+    },
+    {
+      "file": "tests/unit/task-runner.test.ts",
+      "suite": "TaskRunner",
+      "tests": [
+        "does not execute runner on duplicate task submission",
+        "drains queue: 5 tasks with maxConcurrent=1 all complete",
+        "dispatches queued tasks in FIFO order",
+        "reconcileOnStartup marks RUNNING tasks as INTERRUPTED",
+        "reconcileOnStartup re-dispatches QUEUED tasks",
+        "explicit cancellation results in CANCELLED status",
+        "timeout results in INTERRUPTED status",
+        "records state transitions for every status change",
+        "produces log entries for every execution phase",
+        "rejects runner result missing success/summary (invalid shape)",
+        "rejects runner result with wrong types (success='yes', summary=123)",
+        "rejects runner result with invalid nested usage (cost_usd='free')",
+        "valid runner result still reaches EXECUTION_COMPLETED",
+        "atomic claim prevents double execution of same task",
+        "execute on CANCELLED task is skipped",
+        "execute on EXECUTION_COMPLETED task is skipped",
+        "non-cooperative runner is hard-timed-out and interrupted"
+      ],
+      "finding": "F-003/F-006/F-008/R2-002/R2-003/R2-005"
+    },
+    {
+      "file": "tests/unit/auth.test.ts",
+      "suite": "ProjectAuth",
+      "tests": [
+        "rejects unregistered project",
+        "allows registered project",
+        "validates task-project match",
+        "lists active projects",
+        "rejects duplicate registration",
+        "getProject returns undefined for missing project",
+        "getProject returns registered project"
+      ],
+      "finding": "R3-001"
+    },
+    {
+      "file": "tests/unit/fingerprint.test.ts",
+      "suite": "Request Fingerprint Idempotency",
+      "tests": [
+        "identical full requests with same key return same task",
+        "different instructions with same key causes conflict error",
+        "different budget with same key causes conflict error",
+        "different constraints with same key causes conflict error",
+        "different timeout with same key causes conflict error",
+        "stores request_fingerprint and protocol_version on created tasks"
+      ],
+      "finding": "R3-003/R3-004"
+    },
+    {
+      "file": "tests/unit/subprocess-runner.test.ts",
+      "suite": "SubprocessRunner",
+      "tests": [
+        "runs a simple command and captures output",
+        "captures stderr",
+        "enforces timeout with SIGTERM then SIGKILL",
+        "supports abort signal cancellation",
+        "confirms process is dead after termination",
+        "runs mock-claude.sh and parses JSON output",
+        "runs mock-hermes.sh and parses stream events",
+        "filters env to safe variables only",
+        "caps output at maxOutput bytes"
+      ],
+      "finding": "R3-002"
+    },
+    {
+      "file": "tests/unit/claude-adapter.test.ts",
+      "suite": "ClaudeAdapter",
+      "tests": [
+        "parses mock claude output into RunnerResult",
+        "handles non-zero exit code as failure",
+        "handles invalid JSON output as failure"
+      ],
+      "finding": "P2-B"
+    },
+    {
+      "file": "tests/unit/hermes-adapter.test.ts",
+      "suite": "HermesAdapter",
+      "tests": [
+        "parses mock hermes stream-json output",
+        "handles non-zero exit code",
+        "handles partial output (no end event)"
+      ],
+      "finding": "P2-B"
+    },
+    {
+      "file": "tests/integration/server.test.ts",
+      "suite": "Integration: MCP Server",
+      "tests": [
+        "tool discovery returns exactly 7 tools sorted alphabetically",
+        "health check returns version and claude_available",
+        "task creation + execution reaches EXECUTION_COMPLETED",
+        "result retrieval returns mock result after completion",
+        "task cancellation works for non-running tasks",
+        "log retrieval returns entries after task execution",
+        "nonexistent task returns error",
+        "SQLite persistence across TaskStore instances",
+        "rejects task creation for unauthorized project",
+        "accepts claude and hermes execution modes for task creation",
+        "rejects script execution mode as unavailable",
+        "MCP tool schemas include claude and hermes execution modes",
+        "idempotent task creation returns same task_id"
+      ],
+      "finding": "R3-001/P2-B"
+    },
+    {
+      "file": "tests/integration/restart.test.ts",
+      "suite": "Process restart reconciliation (R2-006)",
+      "tests": [
+        "reconciles RUNNING → INTERRUPTED, QUEUED → executed, CREATED → re-queued on restart",
+        "protocol_version persists across DB close and reopen"
+      ],
+      "finding": "R2-006/R3-004"
+    }
+  ],
+  "finding_to_tests": {
+    "R3-001": [
+      "ProjectAuth > rejects unregistered project",
+      "ProjectAuth > allows registered project",
+      "ProjectAuth > validates task-project match",
+      "ProjectAuth > lists active projects",
+      "ProjectAuth > rejects duplicate registration",
+      "ProjectAuth > getProject returns undefined for missing project",
+      "ProjectAuth > getProject returns registered project",
+      "Integration: MCP Server > rejects task creation for unauthorized project"
+    ],
+    "R3-002": [
+      "SubprocessRunner > runs a simple command and captures output",
+      "SubprocessRunner > captures stderr",
+      "SubprocessRunner > enforces timeout with SIGTERM then SIGKILL",
+      "SubprocessRunner > supports abort signal cancellation",
+      "SubprocessRunner > confirms process is dead after termination",
+      "SubprocessRunner > runs mock-claude.sh and parses JSON output",
+      "SubprocessRunner > runs mock-hermes.sh and parses stream events",
+      "SubprocessRunner > filters env to safe variables only",
+      "SubprocessRunner > caps output at maxOutput bytes"
+    ],
+    "R3-003": [
+      "Request Fingerprint Idempotency > identical full requests with same key return same task",
+      "Request Fingerprint Idempotency > different instructions with same key causes conflict error",
+      "Request Fingerprint Idempotency > different budget with same key causes conflict error",
+      "Request Fingerprint Idempotency > different constraints with same key causes conflict error",
+      "Request Fingerprint Idempotency > different timeout with same key causes conflict error",
+      "Request Fingerprint Idempotency > stores request_fingerprint and protocol_version on created tasks"
+    ],
+    "R3-004": [
+      "Request Fingerprint Idempotency > stores request_fingerprint and protocol_version on created tasks",
+      "Process restart reconciliation > protocol_version persists across DB close and reopen"
+    ],
+    "P2-B-claude": [
+      "ClaudeAdapter > parses mock claude output into RunnerResult",
+      "ClaudeAdapter > handles non-zero exit code as failure",
+      "ClaudeAdapter > handles invalid JSON output as failure",
+      "Integration: MCP Server > accepts claude and hermes execution modes for task creation",
+      "Integration: MCP Server > MCP tool schemas include claude and hermes execution modes"
+    ],
+    "P2-B-hermes": [
+      "HermesAdapter > parses mock hermes stream-json output",
+      "HermesAdapter > handles non-zero exit code",
+      "HermesAdapter > handles partial output (no end event)"
+    ]
+  }
+}

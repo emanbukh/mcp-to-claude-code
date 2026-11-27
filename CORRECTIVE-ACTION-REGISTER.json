@@ -1,6 +1,6 @@
 {
-  "phase": "P1-R3",
-  "generated_at": "2026-11-27T09:30:00Z",
+  "phase": "P2",
+  "generated_at": "2026-11-27T00:00:00Z",
   "findings": [
     {
       "finding_id": "F-001",
@@ -299,6 +299,135 @@
       "test_status": "PASS",
       "remaining_limitations": [
         "SUPPORTED_MODES is a hardcoded Set; adding live modes in P2 requires updating this constant"
+      ]
+    },
+    {
+      "finding_id": "R3-001",
+      "phase": "P2",
+      "severity": "HIGH",
+      "root_cause": "No project registry existed; tool handlers accepted any project_id string without verification, allowing callers to submit or query tasks under arbitrary project identifiers",
+      "correction": "Added ProjectAuth class (src/auth.ts) backed by a 'projects' SQLite table. All six MCP tools (claude_task, claude_status, claude_result, claude_cancel, claude_logs, claude_files) now call auth.isAuthorized(projectId) at the entry boundary and return isError:true for unregistered projects. validateTaskProject() enforces that the caller's project_id matches the task's stored project_id.",
+      "files_modified": [
+        "src/auth.ts",
+        "src/db.ts",
+        "src/register-tools.ts",
+        "src/tools/claude-task.tool.ts",
+        "src/tools/claude-status.tool.ts",
+        "src/tools/claude-result.tool.ts",
+        "src/tools/claude-cancel.tool.ts",
+        "src/tools/claude-logs.tool.ts",
+        "src/tools/claude-files.tool.ts"
+      ],
+      "regression_tests": [
+        "ProjectAuth > rejects unregistered project",
+        "ProjectAuth > allows registered project",
+        "ProjectAuth > validates task-project match",
+        "ProjectAuth > lists active projects",
+        "ProjectAuth > rejects duplicate registration",
+        "ProjectAuth > getProject returns undefined for missing project",
+        "ProjectAuth > getProject returns registered project",
+        "Integration: MCP Server > rejects task creation for unauthorized project"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No deactivation mechanism exposed via MCP tools — deactivation requires direct DB access",
+        "No role-based scopes within a project — all registered projects have equal tool access"
+      ]
+    },
+    {
+      "finding_id": "R3-002",
+      "phase": "P2",
+      "severity": "HIGH",
+      "root_cause": "No subprocess execution infrastructure existed; TaskRunner had no mechanism to terminate external processes, and there was no process group management for cleanup of child trees",
+      "correction": "Added SubprocessRunner class (src/subprocess-runner.ts). Uses spawn() with detached:true for process group isolation. SIGTERM sent to entire process group on abort/timeout; SIGKILL sent after killGrace ms if process still alive. Env filtered to safe keys only (PATH, HOME, LANG, TMPDIR). Output capped at configurable maxOutput (default 10 MB).",
+      "files_modified": [
+        "src/subprocess-runner.ts",
+        "src/adapters/claude-adapter.ts",
+        "src/adapters/hermes-adapter.ts"
+      ],
+      "regression_tests": [
+        "SubprocessRunner > runs a simple command and captures output",
+        "SubprocessRunner > captures stderr",
+        "SubprocessRunner > enforces timeout with SIGTERM then SIGKILL",
+        "SubprocessRunner > supports abort signal cancellation",
+        "SubprocessRunner > confirms process is dead after termination",
+        "SubprocessRunner > runs mock-claude.sh and parses JSON output",
+        "SubprocessRunner > runs mock-hermes.sh and parses stream events",
+        "SubprocessRunner > filters env to safe variables only",
+        "SubprocessRunner > caps output at maxOutput bytes"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Live execution not tested with real claude/hermes binaries — pending P2-C owner approval",
+        "No resource limit (CPU/memory) beyond timeout and output size cap"
+      ]
+    },
+    {
+      "finding_id": "R3-003",
+      "phase": "P2",
+      "severity": "MEDIUM",
+      "root_cause": "Idempotency key conflict detection matched only objective; full payload fields (instructions, constraints, budget_usd, timeout) could differ silently, allowing a caller to reuse a key with a changed payload and receive the original task result",
+      "correction": "Added request_fingerprint column to tasks table (migration-safe ALTER). TaskStore.createTask() computes SHA-256 over canonical payload (objective, instructions, constraints, budget_usd, timeout, protocol_version). On idempotency key reuse within a project, stored fingerprint is compared; mismatch throws 'Idempotency key conflict: payload has changed'.",
+      "files_modified": [
+        "src/task-store.ts",
+        "src/db.ts"
+      ],
+      "regression_tests": [
+        "Request Fingerprint Idempotency > identical full requests with same key return same task",
+        "Request Fingerprint Idempotency > different instructions with same key causes conflict error",
+        "Request Fingerprint Idempotency > different budget with same key causes conflict error",
+        "Request Fingerprint Idempotency > different constraints with same key causes conflict error",
+        "Request Fingerprint Idempotency > different timeout with same key causes conflict error",
+        "Request Fingerprint Idempotency > stores request_fingerprint and protocol_version on created tasks"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "R3-004",
+      "phase": "P2",
+      "severity": "LOW",
+      "root_cause": "protocol_version was validated at intake but not persisted; tasks recreated or inspected after a process restart lost protocol context, preventing accurate audit reconstruction",
+      "correction": "protocol_version column added to tasks table alongside request_fingerprint (both migration-safe). Column is populated at createTask() time and survives DB close/reopen.",
+      "files_modified": [
+        "src/db.ts",
+        "src/task-store.ts"
+      ],
+      "regression_tests": [
+        "Request Fingerprint Idempotency > stores request_fingerprint and protocol_version on created tasks",
+        "Process restart reconciliation (R2-006) > protocol_version persists across DB close and reopen"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "P2-B-ADAPTERS",
+      "phase": "P2",
+      "severity": "INFO",
+      "root_cause": "No live execution adapters existed; claude and hermes execution modes were rejected pre-creation because no runners were registered for them",
+      "correction": "ClaudeAdapter (src/adapters/claude-adapter.ts) wraps SubprocessRunner to invoke Claude Code CLI with --output-format json. HermesAdapter (src/adapters/hermes-adapter.ts) wraps SubprocessRunner to invoke Hermes CLI with --format stream-json. Both registered in TaskRunner map in main(). SUPPORTED_MODES expanded to include 'claude' and 'hermes'.",
+      "files_modified": [
+        "src/adapters/claude-adapter.ts",
+        "src/adapters/hermes-adapter.ts",
+        "src/index.ts",
+        "src/tools/claude-task.tool.ts"
+      ],
+      "regression_tests": [
+        "ClaudeAdapter > parses mock claude output into RunnerResult",
+        "ClaudeAdapter > handles non-zero exit code as failure",
+        "ClaudeAdapter > handles invalid JSON output as failure",
+        "HermesAdapter > parses mock hermes stream-json output",
+        "HermesAdapter > handles non-zero exit code",
+        "HermesAdapter > handles partial output (no end event)",
+        "Integration: MCP Server > accepts claude and hermes execution modes for task creation",
+        "Integration: MCP Server > rejects script execution mode as unavailable",
+        "Integration: MCP Server > MCP tool schemas include claude and hermes execution modes"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Adapters tested with mock shell scripts only; real binary invocation pending P2-C approval",
+        "No streaming progress updates — result available only on completion",
+        "Claude adapter passes full instructions as -p argument; very long instructions may hit CLI arg length limits"
       ]
     }
   ]
