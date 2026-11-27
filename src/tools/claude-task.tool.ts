@@ -67,10 +67,10 @@ export function registerTaskTool(
         }
 
         // R2-006: Reject unavailable execution modes before creating the task
-        const SUPPORTED_MODES = new Set(["mock"]);
+        const SUPPORTED_MODES = new Set(["mock", "claude", "hermes"]);
         if (!SUPPORTED_MODES.has(params.execution_mode)) {
           return {
-            content: [{ type: "text" as const, text: JSON.stringify({ error: `Execution mode '${params.execution_mode}' is not currently available. Supported: mock` }) }],
+            content: [{ type: "text" as const, text: JSON.stringify({ error: `Execution mode '${params.execution_mode}' is not currently available. Supported: mock, claude, hermes` }) }],
             isError: true,
           };
         }

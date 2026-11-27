@@ -160,6 +160,36 @@ describe("Integration: MCP Server", () => {
     expect(parsed.error).toContain("not authorized");
   });
 
+  it("accepts claude and hermes execution modes for task creation", async () => {
+    // Create with claude mode — should be accepted (task created but execution will fail since no real binary in test)
+    const result = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "iucos",
+        objective: "mode acceptance test",
+        instructions: "test claude mode accepted",
+        execution_mode: "claude",
+        timeout: 5,
+      },
+    });
+    const data = JSON.parse((result.content as Array<{type: string; text: string}>)[0].text);
+    expect(data.task_id).toBeTruthy();
+    expect(data.was_created).toBe(true);
+  });
+
+  it("rejects script execution mode as unavailable", async () => {
+    const result = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "iucos",
+        objective: "test",
+        instructions: "test",
+        execution_mode: "script",
+      },
+    });
+    expect(result.isError).toBe(true);
+  });
+
   it("idempotent task creation returns same task_id", async () => {
     const args = {
       project_id: "test-proj",

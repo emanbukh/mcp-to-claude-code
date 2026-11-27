@@ -16,6 +16,8 @@ import { registerAllTools } from "./register-tools.js";
 import { ProjectAuth } from "./auth.js";
 import { isAllowedOrigin, isAllowedHost, redactSecrets } from "./security.js";
 import type { Config } from "./config.js";
+import { ClaudeAdapter } from "./adapters/claude-adapter.js";
+import { HermesAdapter } from "./adapters/hermes-adapter.js";
 
 function checkPortAvailable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -72,7 +74,22 @@ async function main(): Promise<void> {
   if (!auth.getProject("iucos")) {
     auth.registerProject({ project_id: "iucos", name: "IUCos", owner: "local" });
   }
-  const runners = new Map([["mock", mockRunner]]);
+  const claudeAdapter = new ClaudeAdapter({
+    claudePath: config.claudePath,
+    model: "haiku",
+    maxTurns: 10,
+  });
+  const hermesAdapter = new HermesAdapter({
+    hermesPath: config.hermesPath,
+    model: "deepseek-v4-flash",
+    maxTurns: 30,
+  });
+
+  const runners = new Map([
+    ["mock", mockRunner],
+    ["claude", claudeAdapter.toRunner()],
+    ["hermes", hermesAdapter.toRunner()],
+  ]);
   const taskRunner = new TaskRunner(store, runners, config.maxConcurrent);
 
   // Reconcile tasks from previous run
