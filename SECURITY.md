@@ -115,11 +115,44 @@ External processes (Claude Code, Hermes) are isolated using process groups and e
 - Output capped at 10 MB per stream (stdout + stderr independently) — prevents memory exhaustion from verbose runners
 - No shell interpolation: command and args are separate arrays; never concatenated into a shell string
 
+### Bearer Token Authentication (P2-F01)
+
+MCP endpoint can require a bearer token for access.
+
+- `MCP_AUTH_TOKEN` env var configures a required token; when unset, local dev mode allows all requests (backward-compatible)
+- `ProjectAuth.validateToken()` compares the incoming token against the configured secret
+- Unmatched or missing tokens return `isError: true` immediately — no task created, no data leaked
+
+### Live Execution Gate (P2-F01)
+
+Live execution modes (claude, hermes) are disabled by default.
+
+- `LIVE_EXECUTION_ENABLED=true` env var required to enable claude or hermes execution modes
+- `ProjectAuth.isLiveExecutionAllowed(mode)`: `"mock"` always allowed; `"claude"` and `"hermes"` require the env gate
+- Prevents accidental live API calls and unintended cost during development and testing
+- Consequence: 100% of tests run at $0 cost; live integration requires explicit opt-in
+
+### Delegation Depth Limit (P2-F02)
+
+Prevents recursive delegation chains that could exhaust resources or create unbounded subtask trees.
+
+- `MAX_DELEGATION_DEPTH = 1` enforced in `DelegationManager.delegate()`
+- Grandchild delegation (depth > 1) returns `"Max delegation depth exceeded"` error immediately
+- Parent-child project match required; cross-project delegation rejected
+
+### Workspace Isolation (P2-F04)
+
+External execution agents are confined to project-scoped workspace directories.
+
+- `ClaudeAdapter`: passes `--add-dir runtime/workspaces/<project_id>/` to Claude Code, restricting its file access to the project workspace
+- `HermesAdapter`: passes `--in <workspaceDir>` to Hermes, confining its working directory
+- Consequence: agents cannot access the runtime database, artifacts from other projects, or the broader filesystem
+
 ## Not Yet Implemented (Deferred)
 
 ### P2+
-- MCP authentication (bearer token or OAuth)
-- Rate limiting
+- OAuth for MCP endpoint
+- Rate limiting on /mcp endpoint
 - Execution lease management
 - Hermes profile credential isolation
 - Network access control for execution agents
@@ -130,7 +163,7 @@ External processes (Claude Code, Hermes) are isolated using process groups and e
 - Credential revocation capability
 - Connection health monitoring
 
-## Security Testing Evidence (P2 — 115 tests)
+## Security Testing Evidence (P2-R2 — 155 tests)
 
 | Test | File | Result |
 |------|------|--------|
@@ -174,8 +207,21 @@ External processes (Claude Code, Hermes) are isolated using process groups and e
 | Subprocess abort signal (R3-002) | tests/unit/subprocess-runner.test.ts | PASS — cancelled=true |
 | Fingerprint conflict detection (R3-003) | tests/unit/fingerprint.test.ts | PASS — throws conflict error |
 | protocol_version persists on restart (R3-004) | tests/integration/restart.test.ts | PASS — survives DB reopen |
+| Token required when configured (P2-F01) | tests/unit/auth.test.ts | PASS — invalid token fails |
+| Token missing fails when required (P2-F01) | tests/unit/auth.test.ts | PASS — returns false |
+| Live execution blocked by default (P2-F01) | tests/unit/auth.test.ts | PASS — claude/hermes blocked |
+| Live execution gate MCP integration (P2-F01) | tests/integration/server.test.ts | PASS — isError: true |
+| Delegation depth enforced at 1 (P2-F02) | tests/unit/delegation.test.ts | PASS — throws max depth |
+| Delegation project mismatch rejected (P2-F02) | tests/unit/delegation.test.ts | PASS — throws project mismatch |
+| Hermes end event required (P2-F03) | tests/unit/hermes-adapter.test.ts | PASS — success:false |
+| Claude type field required (P2-F03) | tests/unit/claude-adapter.test.ts | PASS — success:false |
+| Claude --add-dir workspace isolation (P2-F04) | tests/unit/claude-adapter.test.ts | PASS — arg present |
+| Hermes --in workspace isolation (P2-F04) | tests/unit/hermes-adapter.test.ts | PASS — arg present |
+| Spawn error handled gracefully (P2-F06) | tests/unit/subprocess-runner.test.ts | PASS — exitCode:null |
+| Termination confirmed on kill (P2-F06) | tests/unit/subprocess-runner.test.ts | PASS — terminationConfirmed:true |
+| Delegation chain E2E: submit->delegate->verify (P2-F02/F07) | tests/integration/collaboration.test.ts | PASS — EXECUTION_COMPLETED |
 
-## Mandatory Gates (P2 Status)
+## Mandatory Gates (P2-R2 Status)
 
 | Gate | Status |
 |------|--------|
@@ -189,4 +235,8 @@ External processes (Claude Code, Hermes) are isolated using process groups and e
 | Project authorization boundary enforced | PASS (R3-001) |
 | Subprocess env isolation | PASS (R3-002) |
 | Process group termination | PASS (R3-002) |
+| Bearer token gate (when configured) | PASS (P2-F01) |
+| Live execution disabled by default | PASS (P2-F01) |
+| Delegation depth limit enforced | PASS (P2-F02) |
+| Workspace isolation for subprocesses | PASS (P2-F04) |
 | Original source integrity | N/A (ASP not connected in P1/P2) |

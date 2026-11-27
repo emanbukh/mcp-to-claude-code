@@ -51,3 +51,5 @@ Create synthetic workspace at `runtime/test-workspace/` with 3 small text files:
 - [ ] Owner approves budget ($0.50 max)
 - [ ] iucos-executor Hermes profile created
 - [ ] Test workspace created
+- [ ] `LIVE_EXECUTION_ENABLED=true` set in server environment (required — claude/hermes modes are blocked by default)
+- [ ] `MCP_AUTH_TOKEN=<secret>` set if deploying with token protection (optional for local test, required for any shared deployment)

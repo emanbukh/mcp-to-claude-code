@@ -139,3 +139,41 @@ HermesAdapter collects all `type: "text"` event contents, reads token usage and 
 Non-JSON lines are silently skipped (graceful degradation for mixed output).
 Last `text` segment becomes the task summary; all segments are preserved in `result.text_segments`.
 Alternative (wait for final line only) was rejected: intermediate text events carry useful content that could be surfaced in logs.
+
+## DECISION-029: Bearer Token Auth via Env Var [P2-R2 / P2-F01]
+`MCP_AUTH_TOKEN` env var configures a required bearer token for the MCP endpoint. When unset, local dev mode allows all requests (backward-compatible).
+Alternative (always require a token) was rejected: breaks existing dev workflows and test harnesses that have no way to inject a token. Opt-in via env var allows safe deployment without breaking the test suite.
+Consequence: when `MCP_AUTH_TOKEN` is set in production, any missing or invalid token receives `isError: true` before any project lookup or task operation.
+
+## DECISION-030: Live Execution Gate via Env Var [P2-R2 / P2-F01]
+`LIVE_EXECUTION_ENABLED=true` required to allow `claude` and `hermes` execution modes. `mock` is always allowed regardless.
+Alternative (allow live modes once adapters exist) was rejected: a misconfiguration could trigger real API calls during CI or test runs. The explicit opt-in prevents unintended cost.
+Consequence: the entire test suite runs at $0 cost. Operators deploying for live use must set the env var explicitly.
+
+## DECISION-031: DelegationManager + MAX_DELEGATION_DEPTH=1 [P2-R2 / P2-F02]
+`DelegationManager` is a separate class (not embedded in TaskRunner) to keep delegation policy separate from execution policy.
+`MAX_DELEGATION_DEPTH = 1` chosen as a conservative limit for P2-R2: Claude can delegate to Hermes (depth 1), but Hermes cannot re-delegate (depth 2 would require a grandchild). Prevents unbounded recursion.
+Alternative (depth 2 or unlimited) was rejected as premature; can be raised once live delegation is validated in P2-C.
+`executeChild()` polls with 200ms interval, 60s max. Alternative (callback/event) deferred as over-engineering for P2-R2.
+
+## DECISION-032: Hermes end Event as Terminal Marker [P2-R2 / P2-F03]
+`HermesAdapter` returns `success: false` when no `end` event is present in the stream output. The `end` event is the only reliable signal that the Hermes session completed normally.
+Alternative (treat any output as success) was rejected: truncated output from a killed or crashed Hermes process would appear as a valid result, corrupting task summaries.
+Consequence: any Hermes invocation that terminates without an `end` event (timeout, crash, partial pipe) is recorded as `success: false` with `"Hermes execution incomplete"`.
+
+## DECISION-033: Full Contract Prompt in Claude -p Argument [P2-R2 / P2-F05]
+`ClaudeAdapter.buildArgs()` constructs a structured markdown prompt containing the full task contract (task_id, trace_id, objective, instructions, constraints, acceptance criteria, deliverables, risk, timeout, budget).
+Alternative (pass instructions only) was used in P2 and found insufficient: Claude Code had no context about the task boundary, budget limit, or acceptance criteria.
+Alternative (JSON payload in -p) was rejected: markdown is more natural for Claude's instruction-following behavior and easier to extend.
+`config/CLAUDE.md` loaded via `--append-system-prompt-file` to give Claude Code the IUCos execution context.
+
+## DECISION-034: Spawn Error Return vs Throw [P2-R2 / P2-F06]
+`SubprocessRunner.run()` catches synchronous `spawn()` errors and returns a `SubprocessResult` with `exitCode: null`, `terminationConfirmed: false`, and `error: message` rather than throwing.
+Alternative (throw on spawn error) was rejected: callers (ClaudeAdapter, HermesAdapter) treat the return value uniformly; throwing would require try/catch in every caller.
+`terminationConfirmed` field added to distinguish: normal exit (true), killed process confirmed dead (true), spawn error (false), async exit without confirmation (false).
+
+## DECISION-035: Progress Events Table [P2-R2 / P2-F07]
+`progress_events` table is append-only (never updated, never deleted by application logic). All lifecycle events are recorded as new rows.
+Alternative (embed events in tasks row as JSON array) was rejected: requires read-modify-write cycles and loses ordering guarantees under concurrent writes.
+`parent_task_id` column in `progress_events` enables a single query to retrieve the full event stream for a parent task and all its children (`getProgress(taskId, includeChildren=true)`).
+Alternative (join via tasks table on query) was more complex and slower; denormalized `parent_task_id` column is set at insert time from the task row.

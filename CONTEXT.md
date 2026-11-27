@@ -16,15 +16,18 @@ An MCP server that enables ChatGPT to interact with Claude Code and Hermes throu
 - Runtime data: ./runtime/
 
 ## Current State
-- Phase: P2 — Authorization + Integration (complete; P2-C live test pending owner approval)
+- Phase: P2-R2 — Auth Lockdown + Delegation + Contract + Lifecycle (complete; live test pending owner approval)
 - Port: 3000 (configurable via MCP_PORT)
 - Execution modes: mock, claude, hermes (active); script (rejected before creation, deferred)
-- Tests: 115 passing; 15 test files; 0 failures
+- Tests: 155 passing; 17 test files; 0 failures; $0 cost
 - P1 findings F-001–F-008 corrected (R2)
 - R2 findings R2-001–R2-006 corrected (R3)
 - P2 findings R3-001–R3-004 corrected: project auth boundary, subprocess isolation, fingerprint idempotency, protocol persistence
 - P2-B: ClaudeAdapter, HermesAdapter, SubprocessRunner, adapter wiring, CLAUDE.md, Hermes profile proposal
+- P2-R2 findings P2-F01–P2-F07 corrected: bearer token auth, live execution gate, delegation manager, strict output validation, workspace isolation, full contract prompt, spawn error handling, progress events
 - P2-C: live test plan prepared (docs/P2-LIVE-TEST-PLAN.md), awaiting owner approval
 - Protocol: version 1.0 enforced; unsupported versions rejected
-- Known limitations: live runners not tested with real binaries; Hermes profile not created; no remote connectivity; no mission tools; budget validation-only
+- DelegationManager: parent-child tracking, MAX_DELEGATION_DEPTH=1, progress event stream, cost summary aggregation
+- Live execution: gated behind LIVE_EXECUTION_ENABLED=true + MCP_AUTH_TOKEN (optional)
+- Known limitations: live runners not tested with real binaries; Hermes profile not created; no remote connectivity; no mission tools; delegation tested with mocks only
 - Next phase: P3 — Mission Tools (after P2-C approval and live test execution)

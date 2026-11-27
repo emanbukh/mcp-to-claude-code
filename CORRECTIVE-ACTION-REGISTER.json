@@ -429,6 +429,161 @@
         "No streaming progress updates — result available only on completion",
         "Claude adapter passes full instructions as -p argument; very long instructions may hit CLI arg length limits"
       ]
+    },
+    {
+      "finding_id": "P2-F01",
+      "phase": "P2-R2",
+      "severity": "HIGH",
+      "root_cause": "No bearer token protection on MCP endpoint; claude/hermes execution modes could be invoked without any explicit enablement gate, allowing accidental live API calls and cost exposure",
+      "correction": "ProjectAuth extended with requiredToken and liveExecutionEnabled parameters. validateToken() checks MCP_AUTH_TOKEN env var (local dev mode allows all when unconfigured). isLiveExecutionAllowed() returns true only for 'mock' when LIVE_EXECUTION_ENABLED=false. claude_task tool calls auth.isLiveExecutionAllowed() and returns isError:true with explicit message when live execution is disabled.",
+      "files_modified": [
+        "src/auth.ts",
+        "src/config.ts",
+        "src/tools/claude-task.tool.ts"
+      ],
+      "regression_tests": [
+        "ProjectAuth > token validation > valid token passes",
+        "ProjectAuth > token validation > invalid token fails",
+        "ProjectAuth > token validation > missing token fails when required",
+        "ProjectAuth > token validation > no config = allow all (local dev mode)",
+        "ProjectAuth > live execution check > mock mode always allowed",
+        "ProjectAuth > live execution check > claude mode blocked when disabled",
+        "ProjectAuth > live execution check > hermes mode blocked when disabled",
+        "ProjectAuth > live execution check > claude mode allowed when enabled",
+        "ProjectAuth > live execution check > hermes mode allowed when enabled",
+        "Integration: MCP Server > rejects claude mode when live execution is disabled",
+        "Integration: MCP Server > accepts claude mode when live execution is enabled"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No MCP-layer OAuth; bearer token is a shared secret read from env var",
+        "No rate limiting on /mcp endpoint"
+      ]
+    },
+    {
+      "finding_id": "P2-F02",
+      "phase": "P2-R2",
+      "severity": "HIGH",
+      "root_cause": "No delegation infrastructure existed; ClaudeAdapter had no mechanism to spawn Hermes subtasks with traceable parent-child linkage or enforceable depth limits",
+      "correction": "DelegationManager class added (src/delegation.ts). delegate() verifies parent exists, checks project match, enforces MAX_DELEGATION_DEPTH=1, creates child task with parent_task_id and delegation_depth=parent+1. executeChild() polls for terminal status. progress_events recorded for delegation lifecycle. TaskStore extended with getChildTasks(), recordProgress(), getTaskCostSummary(), getProgress(includeChildren).",
+      "files_modified": [
+        "src/delegation.ts",
+        "src/task-store.ts",
+        "src/db.ts"
+      ],
+      "regression_tests": [
+        "DelegationManager > creates child task with correct parent_task_id",
+        "DelegationManager > enforces max delegation depth",
+        "DelegationManager > rejects project mismatch",
+        "DelegationManager > rejects when parent task not found",
+        "DelegationManager > getChildTasks returns children",
+        "DelegationManager > executeChild completes the child task",
+        "End-to-end simulated collaboration > full collaboration: submit -> delegate -> execute -> verify -> result",
+        "End-to-end simulated collaboration > Hermes returns incorrect result -> Claude rejects -> corrects"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Delegation tested with mock runners only; real Claude↔Hermes chain not exercised pending P2-C approval",
+        "MAX_DELEGATION_DEPTH=1 is a compile-time constant; changing it requires code edit"
+      ]
+    },
+    {
+      "finding_id": "P2-F03",
+      "phase": "P2-R2",
+      "severity": "HIGH",
+      "root_cause": "HermesAdapter returned success on partial output (missing end event). ClaudeAdapter did not validate the 'type' field. Both adapters could default missing usage to 0, masking cost/token tracking failures.",
+      "correction": "HermesAdapter: missing end event returns success:false with 'Hermes execution incomplete: no terminal event received'. ClaudeAdapter: missing 'type' field returns success:false. Both adapters return usage fields as undefined when absent (no zero defaults). RunnerResultSchema does not coerce missing fields to 0.",
+      "files_modified": [
+        "src/adapters/hermes-adapter.ts",
+        "src/adapters/claude-adapter.ts"
+      ],
+      "regression_tests": [
+        "HermesAdapter > handles partial output (no end event) as failure",
+        "ClaudeAdapter > rejects output missing 'type' field",
+        "ClaudeAdapter > does not default missing usage to 0"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "P2-F04",
+      "phase": "P2-R2",
+      "severity": "MEDIUM",
+      "root_cause": "Claude and Hermes subprocesses had no workspace directory scoping; they could access any path visible to the MCP server process",
+      "correction": "ClaudeAdapter.buildArgs(): creates runtime/workspaces/<project_id>/ and passes --add-dir to Claude Code when runtimeDir is configured. HermesAdapter.buildArgs(): passes --in <workspaceDir> to Hermes when workspaceDir is configured.",
+      "files_modified": [
+        "src/adapters/claude-adapter.ts",
+        "src/adapters/hermes-adapter.ts"
+      ],
+      "regression_tests": [
+        "ClaudeAdapter > includes --add-dir for workspace isolation when runtimeDir configured",
+        "HermesAdapter > includes --in flag for workspace isolation when configured"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Workspace directory created at task submission time; not cleaned up after task completion"
+      ]
+    },
+    {
+      "finding_id": "P2-F05",
+      "phase": "P2-R2",
+      "severity": "MEDIUM",
+      "root_cause": "ClaudeAdapter passed only the instructions string as the -p prompt; task metadata (task_id, trace_id, constraints, acceptance criteria, required deliverables, risk, budget, timeout) was omitted, leaving Claude Code without the full execution contract",
+      "correction": "ClaudeAdapter.buildArgs() constructs a structured markdown prompt containing all task contract fields. --append-system-prompt-file added when config.claudeMdPath is set (loads config/CLAUDE.md as system context). Prompt passed via -p; no shell interpolation risk.",
+      "files_modified": [
+        "src/adapters/claude-adapter.ts"
+      ],
+      "regression_tests": [
+        "ClaudeAdapter > buildArgs constructs full contract prompt with all fields",
+        "ClaudeAdapter > buildArgs omits optional sections when not set"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Very long instructions may hit OS arg length limits on some systems (deferred)"
+      ]
+    },
+    {
+      "finding_id": "P2-F06",
+      "phase": "P2-R2",
+      "severity": "HIGH",
+      "root_cause": "SubprocessRunner did not handle synchronous spawn errors (ENOENT, EACCES). No confirmation that a killed process had actually exited. No guard prevented late-arriving result from timed-out process from updating task state after INTERRUPTED was set.",
+      "correction": "SubprocessRunner.run() wraps spawn() in try/catch; synchronous errors return result with exitCode:null, error:message, terminationConfirmed:false. terminationConfirmed field added to SubprocessResult. TaskRunner atomic claimTask CAS prevents late runner result from modifying task state after competing timeout claim.",
+      "files_modified": [
+        "src/subprocess-runner.ts"
+      ],
+      "regression_tests": [
+        "SubprocessRunner > handles spawn error for nonexistent command",
+        "SubprocessRunner > confirms process termination after kill",
+        "SubprocessRunner > sets terminationConfirmed true for normal exit"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "P2-F07",
+      "phase": "P2-R2",
+      "severity": "MEDIUM",
+      "root_cause": "No structured progress event stream; task lifecycle was observable only via status polls; no progress_events table or recordProgress() API existed",
+      "correction": "progress_events table added (task_id, parent_task_id, event_type, detail, timestamp). TaskStore.recordProgress() inserts events with automatic parent resolution. getProgress(taskId, includeChildren) retrieves parent+child event streams. TaskRunner records: execution_claimed, execution_completed, execution_failed, execution_interrupted, execution_cancelled, task_validated, task_queued. DelegationManager records: delegation_requested, delegation_started, delegation_completed, delegation_failed.",
+      "files_modified": [
+        "src/task-store.ts",
+        "src/db.ts",
+        "src/task-runner.ts",
+        "src/delegation.ts"
+      ],
+      "regression_tests": [
+        "TaskStore > records and retrieves progress events",
+        "TaskStore > retrieves progress events including children",
+        "TaskRunner > records progress events for full task lifecycle",
+        "TaskRunner > records execution_failed progress event on failure",
+        "End-to-end simulated collaboration > parent-child traceability across full lifecycle",
+        "End-to-end simulated collaboration > full collaboration: submit -> delegate -> execute -> verify -> result"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No MCP tool endpoint to query progress_events directly; accessible via TaskStore.getProgress() internally only",
+        "No progress event streaming to MCP client during execution (polling only)"
+      ]
     }
   ]
 }
