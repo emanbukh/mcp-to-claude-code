@@ -1,0 +1,158 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import Database from "better-sqlite3";
+import { tmpdir } from "os";
+import { join } from "path";
+import { unlinkSync, existsSync } from "fs";
+import { initDatabase } from "../../src/db.js";
+import { TaskStore } from "../../src/task-store.js";
+import { TaskStatus } from "../../src/schemas.js";
+
+function createMemoryStore(): { db: Database.Database; store: TaskStore } {
+  const db = new Database(":memory:");
+  initDatabase(db);
+  const store = new TaskStore(db);
+  return { db, store };
+}
+
+describe("TaskStore", () => {
+  let db: Database.Database;
+  let store: TaskStore;
+
+  beforeEach(() => {
+    ({ db, store } = createMemoryStore());
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  it("creates a task and retrieves it", () => {
+    const task = store.createTask({
+      project_id: "proj-1",
+      objective: "Test objective",
+      instructions: "Do the thing",
+    });
+
+    expect(task.task_id).toMatch(/^task-/);
+    expect(task.trace_id).toMatch(/^trace-/);
+    expect(task.status).toBe(TaskStatus.CREATED);
+    expect(task.project_id).toBe("proj-1");
+
+    const retrieved = store.getTask(task.task_id);
+    expect(retrieved).toBeDefined();
+    expect(retrieved!.task_id).toBe(task.task_id);
+    expect(retrieved!.trace_id).toBe(task.trace_id);
+    expect(retrieved!.status).toBe(TaskStatus.CREATED);
+  });
+
+  it("updates task status", () => {
+    const task = store.createTask({
+      project_id: "proj-1",
+      objective: "Test objective",
+      instructions: "Do the thing",
+    });
+
+    store.updateStatus(task.task_id, TaskStatus.RUNNING, { executor: "claude" });
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.RUNNING);
+    expect(updated!.executor).toBe("claude");
+    expect(updated!.started_at).toBeDefined();
+  });
+
+  it("prevents duplicate with same idempotency_key", () => {
+    const task1 = store.createTask({
+      project_id: "proj-1",
+      objective: "Test objective",
+      instructions: "Do the thing",
+      idempotency_key: "key-abc-123",
+    });
+
+    const task2 = store.createTask({
+      project_id: "proj-1",
+      objective: "Different objective",
+      instructions: "Different instructions",
+      idempotency_key: "key-abc-123",
+    });
+
+    expect(task2.task_id).toBe(task1.task_id);
+    expect(task2.objective).toBe("Test objective");
+  });
+
+  it("lists tasks by project", () => {
+    store.createTask({ project_id: "proj-A", objective: "A1", instructions: "i1" });
+    store.createTask({ project_id: "proj-A", objective: "A2", instructions: "i2" });
+    store.createTask({ project_id: "proj-B", objective: "B1", instructions: "i3" });
+
+    const projA = store.listTasks("proj-A");
+    const projB = store.listTasks("proj-B");
+
+    expect(projA).toHaveLength(2);
+    expect(projB).toHaveLength(1);
+    expect(projA.every((t) => t.project_id === "proj-A")).toBe(true);
+  });
+
+  it("cancels a running task", () => {
+    const task = store.createTask({
+      project_id: "proj-1",
+      objective: "Test objective",
+      instructions: "Do the thing",
+    });
+
+    store.updateStatus(task.task_id, TaskStatus.RUNNING);
+    store.cancelTask(task.task_id, "User requested cancellation");
+
+    const cancelled = store.getTask(task.task_id);
+    expect(cancelled!.status).toBe(TaskStatus.CANCELLED);
+    expect(cancelled!.cancel_reason).toBe("User requested cancellation");
+    expect(cancelled!.cancelled_at).toBeDefined();
+  });
+
+  it("appends and retrieves log entries", () => {
+    const task = store.createTask({
+      project_id: "proj-1",
+      objective: "Test objective",
+      instructions: "Do the thing",
+    });
+
+    store.appendLog(task.task_id, "info", "Starting up");
+    store.appendLog(task.task_id, "warn", "Something suspicious");
+    store.appendLog(task.task_id, "error", "Failed badly");
+
+    const logs = store.getLogs(task.task_id);
+    expect(logs).toHaveLength(3);
+    expect(logs[2].level).toBe("error");
+    expect(logs[0].message).toBe("Starting up");
+  });
+
+  it("persists data across database open/close", () => {
+    const tmpFile = join(tmpdir(), `task-store-test-${Date.now()}.db`);
+
+    try {
+      // Create and populate
+      const db1 = new Database(tmpFile);
+      initDatabase(db1);
+      const store1 = new TaskStore(db1);
+      const task = store1.createTask({
+        project_id: "proj-persist",
+        objective: "Persist me",
+        instructions: "Should survive restart",
+      });
+      const taskId = task.task_id;
+      db1.close();
+
+      // Reopen and verify
+      const db2 = new Database(tmpFile);
+      initDatabase(db2);
+      const store2 = new TaskStore(db2);
+      const retrieved = store2.getTask(taskId);
+      db2.close();
+
+      expect(retrieved).toBeDefined();
+      expect(retrieved!.task_id).toBe(taskId);
+      expect(retrieved!.objective).toBe("Persist me");
+    } finally {
+      if (existsSync(tmpFile)) unlinkSync(tmpFile);
+    }
+  });
+});

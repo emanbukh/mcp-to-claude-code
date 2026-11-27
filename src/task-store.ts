@@ -1,0 +1,257 @@
+import Database from "better-sqlite3";
+import { v4 as uuidv4 } from "uuid";
+import { TaskStatus } from "./schemas.js";
+
+export interface CreateTaskInput {
+  project_id: string;
+  mission_id?: string;
+  parent_task_id?: string;
+  objective: string;
+  instructions: string;
+  idempotency_key?: string;
+  source_references?: string[];
+  constraints?: string[];
+  acceptance_criteria?: string[];
+  required_deliverables?: string[];
+  execution_mode?: string;
+  timeout?: number;
+  retry_limit?: number;
+  budget_usd?: number;
+}
+
+export interface TaskRow {
+  task_id: string;
+  trace_id: string;
+  idempotency_key: string | null;
+  project_id: string;
+  mission_id: string | null;
+  parent_task_id: string | null;
+  objective: string;
+  instructions: string;
+  source_references: string | null;
+  constraints: string | null;
+  acceptance_criteria: string | null;
+  required_deliverables: string | null;
+  execution_mode: string;
+  timeout: number;
+  retry_limit: number;
+  retry_count: number;
+  budget_usd: number | null;
+  status: string;
+  executor: string | null;
+  summary: string | null;
+  result: string | null;
+  artifacts: string | null;
+  errors: string | null;
+  warnings: string | null;
+  usage_input_tokens: number | null;
+  usage_output_tokens: number | null;
+  usage_cache_creation_tokens: number | null;
+  usage_cache_read_tokens: number | null;
+  usage_cost_usd: number | null;
+  usage_duration_ms: number | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
+}
+
+export interface LogEntry {
+  id: number;
+  task_id: string;
+  level: string;
+  message: string;
+  timestamp: string;
+}
+
+const TERMINAL_STATUSES: Set<string> = new Set([
+  TaskStatus.ACCEPTED,
+  TaskStatus.FAILED,
+  TaskStatus.CANCELLED,
+  TaskStatus.INTERRUPTED,
+  TaskStatus.EXECUTION_COMPLETED,
+]);
+
+export class TaskStore {
+  private db: Database.Database;
+
+  constructor(db: Database.Database) {
+    this.db = db;
+  }
+
+  createTask(input: CreateTaskInput): TaskRow {
+    // Check idempotency key first
+    if (input.idempotency_key) {
+      const existing = this.db
+        .prepare<[string], TaskRow>("SELECT * FROM tasks WHERE idempotency_key = ?")
+        .get(input.idempotency_key);
+      if (existing) return existing;
+    }
+
+    const now = new Date().toISOString();
+    const task_id = `task-${uuidv4()}`;
+    const trace_id = `trace-${uuidv4()}`;
+
+    const row = {
+      task_id,
+      trace_id,
+      idempotency_key: input.idempotency_key ?? null,
+      project_id: input.project_id,
+      mission_id: input.mission_id ?? null,
+      parent_task_id: input.parent_task_id ?? null,
+      objective: input.objective,
+      instructions: input.instructions,
+      source_references: input.source_references ? JSON.stringify(input.source_references) : null,
+      constraints: input.constraints ? JSON.stringify(input.constraints) : null,
+      acceptance_criteria: input.acceptance_criteria
+        ? JSON.stringify(input.acceptance_criteria)
+        : null,
+      required_deliverables: input.required_deliverables
+        ? JSON.stringify(input.required_deliverables)
+        : null,
+      execution_mode: input.execution_mode ?? "mock",
+      timeout: input.timeout ?? 300,
+      retry_limit: input.retry_limit ?? 0,
+      retry_count: 0,
+      budget_usd: input.budget_usd ?? null,
+      status: TaskStatus.CREATED,
+      created_at: now,
+      updated_at: now,
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO tasks (
+          task_id, trace_id, idempotency_key, project_id, mission_id, parent_task_id,
+          objective, instructions, source_references, constraints, acceptance_criteria,
+          required_deliverables, execution_mode, timeout, retry_limit, retry_count,
+          budget_usd, status, created_at, updated_at
+        ) VALUES (
+          @task_id, @trace_id, @idempotency_key, @project_id, @mission_id, @parent_task_id,
+          @objective, @instructions, @source_references, @constraints, @acceptance_criteria,
+          @required_deliverables, @execution_mode, @timeout, @retry_limit, @retry_count,
+          @budget_usd, @status, @created_at, @updated_at
+        )`
+      )
+      .run(row);
+
+    return this.getTask(task_id) as TaskRow;
+  }
+
+  getTask(taskId: string): TaskRow | undefined {
+    return this.db
+      .prepare<[string], TaskRow>("SELECT * FROM tasks WHERE task_id = ?")
+      .get(taskId);
+  }
+
+  listTasks(projectId: string, limit = 100, offset = 0): TaskRow[] {
+    return this.db
+      .prepare<[string, number, number], TaskRow>(
+        "SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?"
+      )
+      .all(projectId, limit, offset);
+  }
+
+  updateStatus(taskId: string, status: TaskStatus, extra?: Partial<TaskRow>): void {
+    const now = new Date().toISOString();
+
+    const setClauses: string[] = ["status = @status", "updated_at = @updated_at"];
+    const params: Record<string, unknown> = {
+      task_id: taskId,
+      status,
+      updated_at: now,
+    };
+
+    if (status === TaskStatus.RUNNING) {
+      setClauses.push("started_at = @started_at");
+      params.started_at = now;
+    }
+
+    if (TERMINAL_STATUSES.has(status)) {
+      setClauses.push("completed_at = @completed_at");
+      params.completed_at = now;
+    }
+
+    const extraFields: Array<keyof TaskRow> = [
+      "executor",
+      "summary",
+      "result",
+      "artifacts",
+      "errors",
+      "warnings",
+      "usage_input_tokens",
+      "usage_output_tokens",
+      "usage_cache_creation_tokens",
+      "usage_cache_read_tokens",
+      "usage_cost_usd",
+      "usage_duration_ms",
+    ];
+
+    if (extra) {
+      for (const field of extraFields) {
+        if (field in extra) {
+          setClauses.push(`${field} = @${field}`);
+          params[field] = extra[field] as unknown;
+        }
+      }
+    }
+
+    this.db
+      .prepare(`UPDATE tasks SET ${setClauses.join(", ")} WHERE task_id = @task_id`)
+      .run(params);
+  }
+
+  cancelTask(taskId: string, reason?: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE tasks
+         SET status = @status, updated_at = @now, cancelled_at = @now, cancel_reason = @reason
+         WHERE task_id = @task_id`
+      )
+      .run({
+        status: TaskStatus.CANCELLED,
+        now,
+        reason: reason ?? null,
+        task_id: taskId,
+      });
+  }
+
+  appendLog(taskId: string, level: string, message: string): void {
+    const timestamp = new Date().toISOString();
+    this.db
+      .prepare(
+        "INSERT INTO task_logs (task_id, level, message, timestamp) VALUES (?, ?, ?, ?)"
+      )
+      .run(taskId, level, message, timestamp);
+  }
+
+  getLogs(taskId: string, offset = 0, limit = 1000): LogEntry[] {
+    return this.db
+      .prepare<[string, number, number], LogEntry>(
+        "SELECT * FROM task_logs WHERE task_id = ? ORDER BY id ASC LIMIT ? OFFSET ?"
+      )
+      .all(taskId, limit, offset);
+  }
+
+  getActiveTasks(): TaskRow[] {
+    return this.db
+      .prepare<[], TaskRow>(
+        `SELECT * FROM tasks WHERE status IN ('${TaskStatus.RUNNING}', '${TaskStatus.QUEUED}')`
+      )
+      .all();
+  }
+
+  getTimedOutTasks(): TaskRow[] {
+    return this.db
+      .prepare<[], TaskRow>(
+        `SELECT * FROM tasks
+         WHERE status = '${TaskStatus.RUNNING}'
+           AND started_at IS NOT NULL
+           AND CAST((julianday('now') - julianday(started_at)) * 86400 AS INTEGER) > timeout`
+      )
+      .all();
+  }
+}
