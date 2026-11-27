@@ -466,4 +466,59 @@ describe("TaskRunner", () => {
     // Verify capacity was released
     expect(runner.getActiveCount()).toBe(0);
   }, 15000);
+
+  it("records progress events for full task lifecycle", async () => {
+    const runners = new Map<string, ExecutionRunner>([["mock", mockRunner]]);
+    const runner = new TaskRunner(store, runners);
+
+    const { task } = store.createTask({
+      project_id: "proj-progress",
+      objective: "Track lifecycle progress",
+      instructions: "Execute and complete",
+      execution_mode: "mock",
+    });
+
+    await runner.execute(task.task_id);
+
+    const events = store.getProgress(task.task_id);
+    const eventTypes = events.map(e => e.event_type);
+
+    // Full lifecycle: task_created → task_validated → execution_claimed → execution_completed
+    expect(eventTypes).toContain("task_created");
+    expect(eventTypes).toContain("task_validated");
+    expect(eventTypes).toContain("execution_claimed");
+    expect(eventTypes).toContain("execution_completed");
+
+    // Verify ordering
+    const createdIdx = eventTypes.indexOf("task_created");
+    const validatedIdx = eventTypes.indexOf("task_validated");
+    const claimedIdx = eventTypes.indexOf("execution_claimed");
+    const completedIdx = eventTypes.indexOf("execution_completed");
+    expect(createdIdx).toBeLessThan(validatedIdx);
+    expect(validatedIdx).toBeLessThan(claimedIdx);
+    expect(claimedIdx).toBeLessThan(completedIdx);
+  });
+
+  it("records execution_failed progress event on failure", async () => {
+    const failRunner: ExecutionRunner = async () => ({
+      success: false,
+      summary: "Something broke",
+      errors: ["Error details"],
+    });
+    const runners = new Map<string, ExecutionRunner>([["mock", failRunner]]);
+    const runner = new TaskRunner(store, runners);
+
+    const { task } = store.createTask({
+      project_id: "proj-fail",
+      objective: "Fail task",
+      instructions: "This will fail",
+      execution_mode: "mock",
+    });
+
+    await runner.execute(task.task_id);
+
+    const events = store.getProgress(task.task_id);
+    const eventTypes = events.map(e => e.event_type);
+    expect(eventTypes).toContain("execution_failed");
+  });
 });

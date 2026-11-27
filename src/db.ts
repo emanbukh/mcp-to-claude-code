@@ -91,6 +91,18 @@ export function initDatabase(db: Database.Database): void {
       created_at  TEXT NOT NULL,
       active      INTEGER NOT NULL DEFAULT 1
     );
+
+    CREATE TABLE IF NOT EXISTS progress_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id TEXT NOT NULL REFERENCES tasks(task_id),
+      parent_task_id TEXT,
+      event_type TEXT NOT NULL,
+      detail TEXT,
+      timestamp TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_progress_task ON progress_events(task_id);
+    CREATE INDEX IF NOT EXISTS idx_progress_parent ON progress_events(parent_task_id);
   `);
 
   // Add risk_classification column if missing (migration-safe)

@@ -79,6 +79,7 @@ async function main(): Promise<void> {
     model: "haiku",
     maxTurns: 10,
     runtimeDir: config.runtimeDir,
+    claudeMdPath: path.join("config", "CLAUDE.md"),
   });
   const hermesAdapter = new HermesAdapter({
     hermesPath: config.hermesPath,

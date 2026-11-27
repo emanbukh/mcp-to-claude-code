@@ -31,6 +31,8 @@ export class DelegationManager {
       throw new Error(`Max delegation depth (${MAX_DELEGATION_DEPTH}) exceeded`);
     }
 
+    this.store.recordProgress(request.parent_task_id, "delegation_requested", `objective=${request.objective}`);
+
     const result = this.store.createTask({
       project_id: request.project_id,
       parent_task_id: request.parent_task_id,
@@ -46,6 +48,7 @@ export class DelegationManager {
     });
 
     if (result.created) {
+      this.store.recordProgress(result.task.task_id, "delegation_started", `parent=${request.parent_task_id}`);
       this.store.appendLog(result.task.task_id, "info",
         `Delegated from parent ${request.parent_task_id}`);
     }
@@ -67,7 +70,12 @@ export class DelegationManager {
         TaskStatus.CANCELLED,
         TaskStatus.INTERRUPTED,
       ]);
-      if (terminal.has(task.status)) return task;
+      if (terminal.has(task.status)) {
+        const eventType = task.status === TaskStatus.EXECUTION_COMPLETED
+          ? "delegation_completed" : "delegation_failed";
+        this.store.recordProgress(taskId, eventType, `status=${task.status}`);
+        return task;
+      }
       await new Promise(r => setTimeout(r, 200));
     }
     throw new Error("Child task did not complete within timeout");

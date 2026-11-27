@@ -48,10 +48,12 @@ export class TaskRunner {
 
     // Log validation
     this.store.appendLog(taskId, "info", "Task validated for execution");
+    this.store.recordProgress(taskId, "task_validated");
     this.store.updateStatus(taskId, TaskStatus.VALIDATED);
 
     if (this.activeTasks >= this.maxConcurrent) {
       this.store.updateStatus(taskId, TaskStatus.QUEUED);
+      this.store.recordProgress(taskId, "task_queued");
       this.store.appendLog(taskId, "info", `Task queued: max concurrent tasks (${this.maxConcurrent}) reached`);
       return;
     }
@@ -89,6 +91,7 @@ export class TaskRunner {
       controller.abort(new Error(`Execution timeout: ${task.timeout}s`));
     }, task.timeout * 1000);
 
+    this.store.recordProgress(taskId, "execution_claimed", `runner=${task.execution_mode}`);
     this.store.appendLog(taskId, "info", `Execution claimed by runner: ${task.execution_mode}`);
 
     try {
@@ -121,6 +124,7 @@ export class TaskRunner {
       if (controller.signal.aborted) {
         if (timedOut) {
           // Timeout → INTERRUPTED
+          this.store.recordProgress(taskId, "task_timed_out", `timeout=${task.timeout}s`);
           this.store.appendLog(taskId, "warn", `Task timed out after ${task.timeout}s`);
           this.store.updateStatus(taskId, TaskStatus.INTERRUPTED, {
             summary: `Execution timeout: ${task.timeout}s`,
@@ -130,6 +134,7 @@ export class TaskRunner {
           });
         } else {
           // User cancellation → CANCELLED
+          this.store.recordProgress(taskId, "task_cancelled");
           this.store.appendLog(taskId, "info", "Task cancelled by user");
           this.store.updateStatus(taskId, TaskStatus.CANCELLED, {
             summary: redactSecrets(runnerResult.summary),
@@ -174,9 +179,11 @@ export class TaskRunner {
             extra.usage_duration_ms = runnerResult.usage.duration_ms;
           }
         }
+        this.store.recordProgress(taskId, "execution_completed");
         this.store.appendLog(taskId, "info", "Execution completed successfully");
         this.store.updateStatus(taskId, TaskStatus.EXECUTION_COMPLETED, extra);
       } else {
+        this.store.recordProgress(taskId, "execution_failed", redactSecrets(runnerResult.summary));
         this.store.appendLog(taskId, "error", `Execution failed: ${redactSecrets(runnerResult.summary)}`);
         this.store.updateStatus(taskId, TaskStatus.FAILED, {
           summary: redactSecrets(runnerResult.summary),
@@ -191,6 +198,7 @@ export class TaskRunner {
     } catch (err: unknown) {
       // R2-005: Non-cooperative runner hard timeout
       if (err instanceof Error && err.message === "HARD_TIMEOUT") {
+        this.store.recordProgress(taskId, "task_timed_out", "non-cooperative hard timeout");
         this.store.appendLog(taskId, "error", "Non-cooperative runner: execution did not terminate after abort signal");
         this.store.updateStatus(taskId, TaskStatus.INTERRUPTED, {
           summary: "Non-cooperative runner: hard timeout after abort signal",
@@ -204,12 +212,14 @@ export class TaskRunner {
         (controller.signal.aborted || err.name === "AbortError")
       ) {
         if (timedOut) {
+          this.store.recordProgress(taskId, "task_timed_out", `timeout=${task.timeout}s`);
           this.store.appendLog(taskId, "warn", `Task timed out after ${task.timeout}s`);
           this.store.updateStatus(taskId, TaskStatus.INTERRUPTED, {
             summary: `Execution timeout: ${task.timeout}s`,
             errors: err.message ? JSON.stringify([redactSecrets(err.message)]) : undefined,
           });
         } else {
+          this.store.recordProgress(taskId, "task_cancelled");
           this.store.appendLog(taskId, "info", "Task cancelled by user");
           this.store.updateStatus(taskId, TaskStatus.CANCELLED, {
             summary: "Task was cancelled",
@@ -218,6 +228,7 @@ export class TaskRunner {
         }
       } else {
         const message = err instanceof Error ? err.message : String(err);
+        this.store.recordProgress(taskId, "execution_failed", redactSecrets(message));
         this.store.appendLog(taskId, "error", `Runner crash: ${redactSecrets(message)}`);
         this.store.updateStatus(taskId, TaskStatus.FAILED, {
           summary: "Unexpected error during execution",

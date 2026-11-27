@@ -64,6 +64,29 @@ describe("SubprocessRunner", () => {
     expect(parsed.total_cost_usd).toBe(0.001);
   });
 
+  it("handles spawn error for nonexistent command", async () => {
+    const result = await runner.run("/nonexistent/binary/that/does/not/exist", [], { timeout: 5000 });
+    expect(result.error).toBeDefined();
+    expect(result.exitCode).toBeNull();
+    expect(result.terminationConfirmed).toBe(true);
+  });
+
+  it("confirms process termination after kill", async () => {
+    const result = await runner.run("/bin/sh", ["-c", "trap '' TERM; sleep 60"], {
+      timeout: 500,
+      killGrace: 500,
+    });
+    expect(result.timedOut).toBe(true);
+    expect(result.terminationConfirmed).toBe(true);
+  }, 10000);
+
+  it("sets terminationConfirmed true for normal exit", async () => {
+    const result = await runner.run("/bin/echo", ["hello"], { timeout: 5000 });
+    expect(result.exitCode).toBe(0);
+    expect(result.terminationConfirmed).toBe(true);
+    expect(result.error).toBeUndefined();
+  });
+
   it("runs mock-hermes.sh and parses stream events", async () => {
     const scriptPath = path.join(SCRIPTS_DIR, "mock-hermes.sh");
     const result = await runner.run("/bin/bash", [scriptPath], { timeout: 5000 });

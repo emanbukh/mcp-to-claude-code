@@ -12,6 +12,7 @@ export interface ClaudeAdapterConfig {
   maxBudgetUsd?: number;
   maxTurns?: number;
   runtimeDir?: string;
+  claudeMdPath?: string;
 }
 
 interface ClaudeJsonOutput {
@@ -75,16 +76,65 @@ export class ClaudeAdapter {
     };
   }
 
-  private buildArgs(task: TaskRow): string[] {
-    const args = ["-p", task.instructions, "--output-format", "json", "--no-session-persistence"];
+  buildArgs(task: TaskRow): string[] {
+    // Build a structured prompt containing the full task contract
+    const contract = [
+      `# Task: ${task.task_id}`,
+      `Trace: ${task.trace_id}`,
+      `Project: ${task.project_id}`,
+      `Objective: ${task.objective}`,
+      ``,
+      `## Instructions`,
+      task.instructions,
+    ];
+
+    if (task.constraints) {
+      contract.push(``, `## Constraints`);
+      const constraints = JSON.parse(task.constraints) as string[];
+      constraints.forEach(c => contract.push(`- ${c}`));
+    }
+    if (task.source_references) {
+      contract.push(``, `## Source References`);
+      const refs = JSON.parse(task.source_references) as string[];
+      refs.forEach(r => contract.push(`- ${r}`));
+    }
+    if (task.acceptance_criteria) {
+      contract.push(``, `## Acceptance Criteria`);
+      const criteria = JSON.parse(task.acceptance_criteria) as string[];
+      criteria.forEach(c => contract.push(`- ${c}`));
+    }
+    if (task.required_deliverables) {
+      contract.push(``, `## Required Deliverables`);
+      const deliverables = JSON.parse(task.required_deliverables) as string[];
+      deliverables.forEach(d => contract.push(`- ${d}`));
+    }
+
+    contract.push(``, `## Limits`);
+    contract.push(`- Risk: ${task.risk_classification}`);
+    contract.push(`- Timeout: ${task.timeout}s`);
+    if (task.budget_usd) contract.push(`- Budget: $${task.budget_usd}`);
+
+    const prompt = contract.join("\n");
+
+    // Use -p directly — the subprocess runner doesn't use shell so no arg limit issues
+    const args = ["-p", prompt, "--output-format", "json", "--no-session-persistence"];
+
     if (this.config.model) args.push("--model", this.config.model);
     if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));
     if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
-    if (task.project_id && this.config.runtimeDir) {
+
+    // Load CLAUDE.md if configured
+    if (this.config.claudeMdPath) {
+      args.push("--append-system-prompt-file", this.config.claudeMdPath);
+    }
+
+    // Workspace isolation
+    if (this.config.runtimeDir && task.project_id) {
       const workspaceDir = path.join(this.config.runtimeDir, "workspaces", task.project_id);
       fs.mkdirSync(workspaceDir, { recursive: true });
       args.push("--add-dir", workspaceDir);
     }
+
     return args;
   }
 

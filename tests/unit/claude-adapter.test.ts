@@ -150,4 +150,96 @@ describe("ClaudeAdapter", () => {
     // We test indirectly by verifying the adapter can be constructed with runtimeDir
     expect(adapter).toBeDefined();
   });
+
+  it("buildArgs constructs full contract prompt with all fields", () => {
+    const adapter = new ClaudeAdapter({
+      claudePath: "/usr/bin/claude",
+      model: "haiku",
+      maxTurns: 10,
+      runtimeDir: "/tmp/test-runtime",
+      claudeMdPath: "config/CLAUDE.md",
+    });
+    const task = makeTask({
+      task_id: "task-abc-123",
+      trace_id: "trace-xyz-789",
+      project_id: "proj-test",
+      objective: "Build the widget",
+      instructions: "Follow the spec carefully",
+      constraints: JSON.stringify(["No external deps", "Must be fast"]),
+      source_references: JSON.stringify(["src/main.ts", "docs/spec.md"]),
+      acceptance_criteria: JSON.stringify(["All tests pass", "No lint errors"]),
+      required_deliverables: JSON.stringify(["src/widget.ts", "tests/widget.test.ts"]),
+      risk_classification: "medium",
+      timeout: 120,
+      budget_usd: 5.0,
+    });
+
+    const args = adapter.buildArgs(task);
+
+    // Find the prompt (-p value)
+    const pIdx = args.indexOf("-p");
+    expect(pIdx).toBeGreaterThanOrEqual(0);
+    const prompt = args[pIdx + 1];
+
+    // Verify all contract fields are present
+    expect(prompt).toContain("# Task: task-abc-123");
+    expect(prompt).toContain("Trace: trace-xyz-789");
+    expect(prompt).toContain("Project: proj-test");
+    expect(prompt).toContain("Objective: Build the widget");
+    expect(prompt).toContain("## Instructions");
+    expect(prompt).toContain("Follow the spec carefully");
+    expect(prompt).toContain("## Constraints");
+    expect(prompt).toContain("- No external deps");
+    expect(prompt).toContain("- Must be fast");
+    expect(prompt).toContain("## Source References");
+    expect(prompt).toContain("- src/main.ts");
+    expect(prompt).toContain("## Acceptance Criteria");
+    expect(prompt).toContain("- All tests pass");
+    expect(prompt).toContain("## Required Deliverables");
+    expect(prompt).toContain("- src/widget.ts");
+    expect(prompt).toContain("## Limits");
+    expect(prompt).toContain("- Risk: medium");
+    expect(prompt).toContain("- Timeout: 120s");
+    expect(prompt).toContain("- Budget: $5");
+
+    // Verify CLI flags
+    expect(args).toContain("--output-format");
+    expect(args).toContain("json");
+    expect(args).toContain("--model");
+    expect(args).toContain("haiku");
+    expect(args).toContain("--max-budget-usd");
+    expect(args).toContain("5");
+    expect(args).toContain("--max-turns");
+    expect(args).toContain("10");
+    expect(args).toContain("--append-system-prompt-file");
+    expect(args).toContain("config/CLAUDE.md");
+    expect(args).toContain("--no-session-persistence");
+  });
+
+  it("buildArgs omits optional sections when not set", () => {
+    const adapter = new ClaudeAdapter({
+      claudePath: "/usr/bin/claude",
+    });
+    const task = makeTask({
+      constraints: null,
+      source_references: null,
+      acceptance_criteria: null,
+      required_deliverables: null,
+      budget_usd: null,
+    });
+
+    const args = adapter.buildArgs(task);
+    const pIdx = args.indexOf("-p");
+    const prompt = args[pIdx + 1];
+
+    expect(prompt).toContain("## Instructions");
+    expect(prompt).toContain("## Limits");
+    expect(prompt).not.toContain("## Constraints");
+    expect(prompt).not.toContain("## Source References");
+    expect(prompt).not.toContain("## Acceptance Criteria");
+    expect(prompt).not.toContain("## Required Deliverables");
+    expect(prompt).not.toContain("Budget:");
+    expect(args).not.toContain("--max-budget-usd");
+    expect(args).not.toContain("--append-system-prompt-file");
+  });
 });

@@ -167,6 +167,60 @@ describe("TaskStore", () => {
     expect(logs[0].message).toBe("Starting up");
   });
 
+  it("records and retrieves progress events", () => {
+    const { task } = store.createTask({
+      project_id: "proj-1",
+      objective: "Test progress",
+      instructions: "Track progress events",
+    });
+
+    // task_created is recorded automatically in createTask
+    store.recordProgress(task.task_id, "task_validated");
+    store.recordProgress(task.task_id, "execution_claimed", "runner=mock");
+    store.recordProgress(task.task_id, "execution_completed");
+
+    const events = store.getProgress(task.task_id);
+    expect(events.length).toBe(4); // task_created + 3 manual
+    expect(events[0].event_type).toBe("task_created");
+    expect(events[1].event_type).toBe("task_validated");
+    expect(events[2].event_type).toBe("execution_claimed");
+    expect(events[2].detail).toBe("runner=mock");
+    expect(events[3].event_type).toBe("execution_completed");
+    expect(events[0].task_id).toBe(task.task_id);
+    expect(events[0].timestamp).toBeDefined();
+  });
+
+  it("retrieves progress events including children", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Parent task",
+      instructions: "Parent instructions",
+    });
+
+    const { task: child } = store.createTask({
+      project_id: "proj-1",
+      objective: "Child task",
+      instructions: "Child instructions",
+      parent_task_id: parent.task_id,
+    });
+
+    store.recordProgress(parent.task_id, "task_validated");
+    store.recordProgress(child.task_id, "execution_claimed");
+
+    // Without children: only parent events
+    const parentOnly = store.getProgress(parent.task_id, false);
+    const parentEventTypes = parentOnly.map(e => e.event_type);
+    expect(parentEventTypes).toContain("task_created");
+    expect(parentEventTypes).toContain("task_validated");
+
+    // With children: parent events + child events (child has parent_task_id set)
+    const withChildren = store.getProgress(parent.task_id, true);
+    const allEventTypes = withChildren.map(e => e.event_type);
+    expect(allEventTypes).toContain("task_created");
+    expect(allEventTypes).toContain("task_validated");
+    expect(allEventTypes).toContain("execution_claimed");
+  });
+
   it("persists data across database open/close", () => {
     const tmpFile = join(tmpdir(), `task-store-test-${Date.now()}.db`);
 

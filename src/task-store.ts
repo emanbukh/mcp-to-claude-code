@@ -86,6 +86,15 @@ export interface ArtifactRow {
   registered_at: string;
 }
 
+export interface ProgressEvent {
+  id: number;
+  task_id: string;
+  parent_task_id: string | null;
+  event_type: string;
+  detail: string | null;
+  timestamp: string;
+}
+
 export interface StateTransitionRow {
   id: number;
   task_id: string;
@@ -213,6 +222,9 @@ export class TaskStore {
 
     // Record initial state transition
     this.recordTransition(task_id, null, TaskStatus.CREATED, "Task created");
+
+    // Record progress event
+    this.recordProgress(task_id, "task_created");
 
     return { task, created: true };
   }
@@ -473,5 +485,25 @@ export class TaskStore {
         "SELECT * FROM artifacts WHERE project_id = ? AND path = ? LIMIT 1"
       )
       .get(projectId, artifactPath);
+  }
+
+  recordProgress(taskId: string, eventType: string, detail?: string): void {
+    const task = this.getTask(taskId);
+    const parentId = task?.parent_task_id ?? null;
+    const timestamp = new Date().toISOString();
+    this.db.prepare(
+      "INSERT INTO progress_events (task_id, parent_task_id, event_type, detail, timestamp) VALUES (?, ?, ?, ?, ?)"
+    ).run(taskId, parentId, eventType, detail ?? null, timestamp);
+  }
+
+  getProgress(taskId: string, includeChildren?: boolean): ProgressEvent[] {
+    if (includeChildren) {
+      return this.db.prepare<[string, string], ProgressEvent>(
+        "SELECT * FROM progress_events WHERE task_id = ? OR parent_task_id = ? ORDER BY id ASC"
+      ).all(taskId, taskId);
+    }
+    return this.db.prepare<[string], ProgressEvent>(
+      "SELECT * FROM progress_events WHERE task_id = ? ORDER BY id ASC"
+    ).all(taskId);
   }
 }

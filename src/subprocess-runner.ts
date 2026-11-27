@@ -18,6 +18,8 @@ export interface SubprocessResult {
   cancelled: boolean;
   killed: boolean;
   durationMs: number;
+  error?: string;
+  terminationConfirmed: boolean;
 }
 
 export class SubprocessRunner {
@@ -37,18 +39,40 @@ export class SubprocessRunner {
 
     const startTime = Date.now();
 
-    const child: ChildProcess = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: safeEnv,
-      cwd: options.cwd,
-      detached: true, // creates a new process group so we can kill all children
-    });
+    let spawnError: Error | undefined;
+    let settled = false;
+    let child: ChildProcess;
+
+    try {
+      child = spawn(command, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: safeEnv,
+        cwd: options.cwd,
+        detached: true, // creates a new process group so we can kill all children
+      });
+    } catch (err) {
+      // Synchronous spawn failure (rare, but possible)
+      return {
+        exitCode: null,
+        stdout: "",
+        stderr: "",
+        pid: undefined,
+        timedOut: false,
+        cancelled: false,
+        killed: false,
+        durationMs: Date.now() - startTime,
+        error: err instanceof Error ? err.message : String(err),
+        terminationConfirmed: true, // no process was created
+      };
+    }
+
     // Prevent the child from keeping Node's event loop alive
     child.unref();
 
     let timedOut = false;
     let cancelled = false;
     let killed = false;
+    let terminationConfirmed = false;
 
     const stdoutChunks: Buffer[] = [];
     let stdoutBytes = 0;
@@ -89,19 +113,32 @@ export class SubprocessRunner {
       }
     };
 
+    let killHandle: ReturnType<typeof setTimeout> | undefined;
+
     const terminate = (reason: "timeout" | "abort") => {
       if (reason === "timeout") timedOut = true;
       else cancelled = true;
 
       killGroup("SIGTERM");
 
-      const killTimer = setTimeout(() => {
+      killHandle = setTimeout(() => {
         killed = true;
         killGroup("SIGKILL");
+
+        // Confirm process termination after SIGKILL
+        setTimeout(() => {
+          try {
+            if (child.pid) process.kill(child.pid, 0);
+            // Process is STILL alive — cannot confirm termination
+          } catch {
+            // Process is dead — good
+            terminationConfirmed = true;
+          }
+        }, 100);
       }, killGrace);
 
       // Don't prevent Node from exiting if the test suite finishes
-      if (killTimer.unref) killTimer.unref();
+      if (killHandle.unref) killHandle.unref();
     };
 
     const timeoutHandle = setTimeout(() => terminate("timeout"), options.timeout);
@@ -119,8 +156,12 @@ export class SubprocessRunner {
     }
 
     return new Promise<SubprocessResult>((resolve) => {
-      child.on("close", (exitCode) => {
+      const finish = (exitCode: number | null) => {
+        if (settled) return;
+        settled = true;
+
         clearTimeout(timeoutHandle);
+        if (killHandle) clearTimeout(killHandle);
         if (abortListener && options.signal) {
           options.signal.removeEventListener("abort", abortListener);
         }
@@ -128,6 +169,11 @@ export class SubprocessRunner {
         const durationMs = Date.now() - startTime;
         const stdout = Buffer.concat(stdoutChunks).toString("utf8");
         const stderr = Buffer.concat(stderrChunks).toString("utf8");
+
+        // If we got a close event, the process is dead
+        if (!terminationConfirmed) {
+          terminationConfirmed = true;
+        }
 
         resolve({
           exitCode,
@@ -138,7 +184,18 @@ export class SubprocessRunner {
           cancelled,
           killed,
           durationMs,
+          error: spawnError?.message,
+          terminationConfirmed,
         });
+      };
+
+      child.on("error", (err) => {
+        spawnError = err;
+        finish(null);
+      });
+
+      child.on("close", (exitCode) => {
+        finish(exitCode);
       });
     });
   }
