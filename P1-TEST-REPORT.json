@@ -1,0 +1,48 @@
+{
+  "phase": "P1",
+  "timestamp": "2026-11-27T16:30:38Z",
+  "test_runner": "vitest 2.1.9",
+  "node_version": "v22.22.3",
+  "total_duration_ms": 5210,
+  "results": {
+    "total": 33,
+    "passed": 33,
+    "failed": 0,
+    "skipped": 0
+  },
+  "suites": [
+    { "name": "unit/schemas", "file": "tests/unit/schemas.test.ts", "passed": 6, "failed": 0 },
+    { "name": "unit/security", "file": "tests/unit/security.test.ts", "passed": 7, "failed": 0 },
+    { "name": "unit/task-store", "file": "tests/unit/task-store.test.ts", "passed": 7, "failed": 0 },
+    { "name": "unit/claude-health", "file": "tests/unit/claude-health.test.ts", "passed": 4, "failed": 0 },
+    { "name": "integration/server", "file": "tests/integration/server.test.ts", "passed": 9, "failed": 0 }
+  ],
+  "acceptance_criteria": {
+    "mcp_server_starts": "PASS — Server binds to 127.0.0.1:3000, logs endpoint URLs",
+    "mcp_protocol_initialization": "PASS — McpServer connects via InMemoryTransport in tests",
+    "tools_discoverable": "PASS — 7 tools returned by listTools() in correct alphabetical order",
+    "health_check_no_paid_call": "PASS — Uses execFile for --version and status, zero model invocations",
+    "async_mock_execution": "PASS — Task transitions CREATED → RUNNING → EXECUTION_COMPLETED within 1500ms",
+    "status_retrieval": "PASS — claude_status returns task_id, trace_id, status, timestamps",
+    "result_retrieval": "PASS — claude_result returns structured result with mock data and usage",
+    "sqlite_persistence": "PASS — TaskStore instances on same DB share state; file-based DB survives close/reopen",
+    "invalid_input_handled": "PASS — Nonexistent task_id returns isError:true with descriptive message",
+    "cancellation": "PASS — claude_cancel marks non-terminal tasks as CANCELLED",
+    "idempotency": "PASS — Same idempotency_key returns existing task_id without duplication",
+    "path_traversal_rejected": "PASS — ../../ traversal and %2e encoded paths throw errors",
+    "secret_redaction": "PASS — sk-, ghp_, Bearer tokens, JWT, key= patterns replaced with [REDACTED]",
+    "existing_services_unaffected": "PASS — workerd (8787) and Docker (8080) remain untouched"
+  },
+  "smoke_test": {
+    "server_startup": "PASS — node dist/index.js binds to :3000",
+    "health_endpoint": "PASS — GET /health returns {\"status\":\"ok\",\"version\":\"0.1.0\"}",
+    "graceful_shutdown": "PASS — SIGTERM triggers clean db.close() and server.close()"
+  },
+  "model_usage": {
+    "claude_code_invocations": 0,
+    "hermes_invocations": 0,
+    "paid_model_calls": 0,
+    "cost_usd": 0,
+    "note": "All tests use mock execution mode. No paid model calls during P1 testing."
+  }
+}
