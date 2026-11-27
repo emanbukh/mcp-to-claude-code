@@ -1,0 +1,175 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { TestContext, createTestContext } from "./helpers.js";
+import { TaskStore } from "../../src/task-store.js";
+
+type ToolContent = Array<{ type: string; text: string }>;
+
+function parseResult(result: { content?: unknown }): unknown {
+  return JSON.parse((result.content as ToolContent)[0].text);
+}
+
+describe("Integration: MCP Server", () => {
+  let ctx: TestContext;
+
+  beforeEach(async () => {
+    ctx = await createTestContext();
+  });
+
+  afterEach(async () => {
+    await ctx.cleanup();
+  });
+
+  it("tool discovery returns exactly 7 tools sorted alphabetically", async () => {
+    const { tools } = await ctx.client.listTools();
+    const names = tools.map((t) => t.name).sort();
+    expect(names).toEqual([
+      "claude_cancel",
+      "claude_files",
+      "claude_health",
+      "claude_logs",
+      "claude_result",
+      "claude_status",
+      "claude_task",
+    ]);
+    expect(tools).toHaveLength(7);
+  });
+
+  it("health check returns version and claude_available", async () => {
+    const result = await ctx.client.callTool({ name: "claude_health", arguments: {} });
+    const parsed = parseResult(result) as { version: string; claude_available: boolean };
+    expect(parsed.version).toBe("0.1.0");
+    expect(parsed.claude_available).toBe(true);
+  });
+
+  it("task creation + execution reaches EXECUTION_COMPLETED", async () => {
+    const result = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "test-proj",
+        objective: "Test task",
+        instructions: "Do the thing",
+      },
+    });
+    const parsed = parseResult(result) as { task_id: string; status: string };
+    expect(parsed.task_id).toBeTruthy();
+
+    // Wait for mock runner to finish
+    await new Promise((r) => setTimeout(r, 1500));
+
+    const statusResult = await ctx.client.callTool({
+      name: "claude_status",
+      arguments: { task_id: parsed.task_id },
+    });
+    const status = parseResult(statusResult) as { status: string };
+    expect(status.status).toBe("EXECUTION_COMPLETED");
+  });
+
+  it("result retrieval returns mock result after completion", async () => {
+    const result = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "test-proj",
+        objective: "Result test",
+        instructions: "Get the result",
+      },
+    });
+    const parsed = parseResult(result) as { task_id: string };
+
+    await new Promise((r) => setTimeout(r, 1500));
+
+    const resultResp = await ctx.client.callTool({
+      name: "claude_result",
+      arguments: { task_id: parsed.task_id },
+    });
+    const data = parseResult(resultResp) as {
+      status: string;
+      result: { mock: boolean };
+    };
+    expect(data.status).toBe("EXECUTION_COMPLETED");
+    expect(data.result.mock).toBe(true);
+  });
+
+  it("task cancellation works for non-running tasks", async () => {
+    // Create a task directly in the store (not through runner)
+    const task = ctx.store.createTask({
+      project_id: "test-proj",
+      objective: "Cancel me",
+      instructions: "This should be cancelled",
+    });
+
+    const result = await ctx.client.callTool({
+      name: "claude_cancel",
+      arguments: { task_id: task.task_id },
+    });
+    const parsed = parseResult(result) as { cancelled: boolean };
+    expect(parsed.cancelled).toBe(true);
+  });
+
+  it("log retrieval returns entries after task execution", async () => {
+    const result = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "test-proj",
+        objective: "Log test",
+        instructions: "Check logs",
+      },
+    });
+    const parsed = parseResult(result) as { task_id: string };
+
+    // Append a log entry (mock runner doesn't produce logs itself)
+    ctx.store.appendLog(parsed.task_id, "info", "Test log entry");
+
+    await new Promise((r) => setTimeout(r, 1500));
+
+    const logsResult = await ctx.client.callTool({
+      name: "claude_logs",
+      arguments: { task_id: parsed.task_id },
+    });
+    const data = parseResult(logsResult) as { logs: unknown[] };
+    expect(data.logs.length).toBeGreaterThan(0);
+  });
+
+  it("nonexistent task returns error", async () => {
+    const result = await ctx.client.callTool({
+      name: "claude_status",
+      arguments: { task_id: "nonexistent" },
+    });
+    expect(result.isError).toBe(true);
+  });
+
+  it("SQLite persistence across TaskStore instances", () => {
+    const task = ctx.store.createTask({
+      project_id: "persist-proj",
+      objective: "Persist me",
+      instructions: "Should survive new store",
+    });
+
+    const store2 = new TaskStore(ctx.db);
+    const retrieved = store2.getTask(task.task_id);
+    expect(retrieved).toBeDefined();
+    expect(retrieved!.objective).toBe("Persist me");
+  });
+
+  it("idempotent task creation returns same task_id", async () => {
+    const args = {
+      project_id: "test-proj",
+      objective: "Idempotent task",
+      instructions: "Should be created once",
+      idempotency_key: "unique-key-123",
+    };
+
+    const result1 = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: args,
+    });
+    const parsed1 = parseResult(result1) as { task_id: string };
+
+    const result2 = await ctx.client.callTool({
+      name: "claude_task",
+      arguments: args,
+    });
+    const parsed2 = parseResult(result2) as { task_id: string };
+
+    expect(parsed1.task_id).toBe(parsed2.task_id);
+  });
+});
