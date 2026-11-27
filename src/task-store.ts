@@ -496,6 +496,14 @@ export class TaskStore {
     ).run(taskId, parentId, eventType, detail ?? null, timestamp);
   }
 
+  getTaskCostSummary(taskId: string): { claude_cost: number; hermes_cost: number; total_cost: number } {
+    const task = this.getTask(taskId);
+    const claudeCost = task?.usage_cost_usd ?? 0;
+    const children = this.getChildTasks(taskId);
+    const hermesCost = children.reduce((sum, c) => sum + (c.usage_cost_usd ?? 0), 0);
+    return { claude_cost: claudeCost, hermes_cost: hermesCost, total_cost: claudeCost + hermesCost };
+  }
+
   getProgress(taskId: string, includeChildren?: boolean): ProgressEvent[] {
     if (includeChildren) {
       return this.db.prepare<[string, string], ProgressEvent>(
