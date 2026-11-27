@@ -75,3 +75,35 @@ Applied as Express middleware on `/mcp` before all MCP handlers.
 Allowed: `undefined` (non-browser request, same-origin curl, CLI tools), `localhost`, `127.0.0.1`, `::1`, `[::1]`.
 Rejected: any external hostname, IP, or malformed string.
 Alternative (IP-based binding only) is insufficient because DNS rebinding can make a browser resolve an attacker domain to 127.0.0.1 — the Origin header check blocks this at the application layer.
+
+## DECISION-018: Mandatory Artifact Authorization [P1-R3 / R2-001]
+`project_id` and `task_id` are now required for all artifact operations. No fallback directory listing.
+Task ownership verified before artifact access. SHA-256 integrity check on retrieval.
+Rationale: optional identifiers allowed bypass of registration checks.
+
+## DECISION-019: Strict Runner Result Rejection [P1-R3 / R2-002]
+Invalid runner results (failing RunnerResultSchema validation) immediately set task to FAILED.
+No fallthrough to raw result. Sanitized Zod errors recorded.
+Rationale: persisting invalid results corrupts the task result schema contract.
+
+## DECISION-020: Atomic CAS Claims via claimTask [P1-R3 / R2-003]
+`claimTask(taskId, fromStatus)` uses SQLite `UPDATE WHERE status = ?` for atomic compare-and-swap.
+Returns false if task was already claimed (status changed). Prevents double execution.
+Rationale: separate read + write allowed race conditions between concurrent execute() calls.
+
+## DECISION-021: Host Header Validation [P1-R3 / R2-004]
+`isAllowedHost()` validates Host header in addition to Origin. Rejects non-localhost hosts.
+Session count bounded at 100 with 503 response. 30-minute idle cleanup.
+Rationale: defense-in-depth against DNS rebinding alongside Origin validation.
+
+## DECISION-022: Non-Cooperative Timeout via Promise.race [P1-R3 / R2-005]
+Runner invocation wrapped in `Promise.race` with hard timeout (task.timeout + 5s grace).
+If runner ignores AbortSignal, HARD_TIMEOUT fires and sets task to INTERRUPTED.
+Releases execution capacity even when runner hangs indefinitely.
+Rationale: cooperative abort is insufficient — untrusted runners may not honor AbortSignal.
+
+## DECISION-023: Pre-Creation Mode and Protocol Validation [P1-R3 / R2-006]
+Unsupported execution modes and protocol versions rejected BEFORE task creation.
+Only `mock` advertised as available in P1. Protocol version "1.0" required.
+CREATED/VALIDATED tasks re-queued on startup reconciliation.
+Rationale: creating tasks that cannot execute wastes storage and confuses status reporting.

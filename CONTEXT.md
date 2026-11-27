@@ -16,10 +16,11 @@ An MCP server that enables ChatGPT to interact with Claude Code and Hermes throu
 - Runtime data: ./runtime/
 
 ## Current State
-- Phase: P1-R2 — Corrective Action (complete)
+- Phase: P1-R3 — Targeted Corrections (complete)
 - Port: 3000 (configurable via MCP_PORT)
-- Execution modes: mock (implemented), claude/hermes/script (pending P2+)
-- Tests: 62 passing (was 33 at P1); 8 test files
-- Findings: F-001 through F-008 all corrected; observability improvements added
-- MCP-TOOL-SCHEMAS.json: extracted from live server via InMemoryTransport
-- Next phase: P2 — Hermes Integration (requires owner approval for live runner access)
+- Execution modes: mock (active), claude/hermes/script (rejected before creation, pending P2)
+- Tests: 84 passing; 10 test files
+- P1 findings F-001–F-008 corrected (R2)
+- R2 findings R2-001–R2-006 corrected (R3): mandatory artifact auth, strict result validation, atomic claims, host validation, non-cooperative timeout, recovery consistency
+- Protocol: version 1.0 enforced; unsupported versions rejected
+- Next phase: P2 — Hermes Integration (requires owner approval)

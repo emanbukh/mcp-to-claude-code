@@ -1,6 +1,6 @@
 {
-  "phase": "P1-R2",
-  "generated_at": "2026-11-27T17:07:53Z",
+  "phase": "P1-R3",
+  "generated_at": "2026-11-27T09:30:00Z",
   "findings": [
     {
       "finding_id": "F-001",
@@ -183,6 +183,122 @@
       "remaining_limitations": [
         "No API endpoint to query state_transitions directly — accessible via TaskStore.getTransitions() internally only",
         "No log aggregation or export — logs are per-task in SQLite"
+      ]
+    },
+    {
+      "finding_id": "R2-001",
+      "phase": "P1-R3",
+      "severity": "HIGH",
+      "root_cause": "claude_files read mode checked artifact registration against project_id only; it did not verify that artifact.task_id matched the caller-supplied task_id, and performed no sha256 integrity verification on file contents",
+      "correction": "Read mode now verifies task existence, task-project membership, task-artifact binding (artifact.task_id === params.task_id), and sha256 integrity (crypto hash of file on disk compared to registered hash) before returning content",
+      "files_modified": [
+        "src/tools/claude-files.tool.ts"
+      ],
+      "regression_tests": [
+        "claude_files authorization (R2-001) > rejects missing project_id with error",
+        "claude_files authorization (R2-001) > rejects missing task_id on read mode with error",
+        "claude_files authorization (R2-001) > rejects unregistered artifact with error",
+        "claude_files authorization (R2-001) > rejects wrong project_id with error",
+        "claude_files authorization (R2-001) > rejects wrong task_id with error",
+        "claude_files authorization (R2-001) > rejects symlink escape via artifact path",
+        "claude_files authorization (R2-001) > rejects artifact modified after registration (sha256 mismatch)",
+        "claude_files authorization (R2-001) > valid authorized artifact retrieval returns content"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Artifact registration is per-task but cleanup is not automated — orphaned artifacts persist until manual removal"
+      ]
+    },
+    {
+      "finding_id": "R2-002",
+      "phase": "P1-R3",
+      "severity": "HIGH",
+      "root_cause": "TaskRunner._runTask() accepted any value returned by a runner and stored it without schema validation; runners returning invalid shapes (e.g. { invalid: true } or { success: 'yes', summary: 123 }) would corrupt the task result record",
+      "correction": "RunnerResultSchema.safeParse(rawResult) applied after Promise.race resolves; on parse failure the error issues are formatted as a human-readable string, stored as task summary, and the task is set to FAILED immediately",
+      "files_modified": [
+        "src/task-runner.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > rejects runner result missing success/summary (invalid shape)",
+        "TaskRunner > rejects runner result with wrong types (success='yes', summary=123)",
+        "TaskRunner > rejects runner result with invalid nested usage (cost_usd='free')",
+        "TaskRunner > valid runner result still reaches EXECUTION_COMPLETED"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "R2-003",
+      "phase": "P1-R3",
+      "severity": "HIGH",
+      "root_cause": "execute() called updateStatus(VALIDATED) then _runTask() without atomicity; two concurrent execute() calls on the same task could both pass the status guard and invoke the runner twice",
+      "correction": "TaskStore.claimTask(taskId, fromStatus) performs UPDATE … WHERE task_id=? AND status=? atomically; _runTask() calls claimTask as the first action and returns immediately if changes===0",
+      "files_modified": [
+        "src/task-store.ts",
+        "src/task-runner.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > atomic claim prevents double execution of same task",
+        "TaskRunner > execute on CANCELLED task is skipped",
+        "TaskRunner > execute on EXECUTION_COMPLETED task is skipped"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "R2-004",
+      "phase": "P1-R3",
+      "severity": "MEDIUM",
+      "root_cause": "/mcp endpoint validated Origin header but not Host header; a request with no Origin and a spoofed Host could bypass origin validation; no session cap exposed server to session exhaustion",
+      "correction": "isAllowedHost() added to security.ts; applied as Express middleware on /mcp before origin check; MAX_SESSIONS=100 enforced before creating new transport; SESSION_IDLE_TIMEOUT_MS=30min idle cleanup via setInterval",
+      "files_modified": [
+        "src/security.ts",
+        "src/index.ts"
+      ],
+      "regression_tests": [
+        "HTTP transport hardening (F-007) > host validation (R2-004) > accepts localhost",
+        "HTTP transport hardening (F-007) > host validation (R2-004) > accepts 127.0.0.1:3000",
+        "HTTP transport hardening (F-007) > host validation (R2-004) > accepts localhost:3000",
+        "HTTP transport hardening (F-007) > host validation (R2-004) > rejects undefined host",
+        "HTTP transport hardening (F-007) > host validation (R2-004) > rejects external hostnames"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No rate limiting on /mcp endpoint",
+        "Session TTL enforced by idle cleanup only; no maximum session age"
+      ]
+    },
+    {
+      "finding_id": "R2-005",
+      "phase": "P1-R3",
+      "severity": "HIGH",
+      "root_cause": "TaskRunner._runTask() used AbortController.abort() as the only timeout mechanism; runners ignoring the abort signal would run indefinitely, holding their concurrency slot and leaking capacity",
+      "correction": "Promise.race([executionPromise, timeoutPromise]) used in _runTask(); timeoutPromise rejects with 'HARD_TIMEOUT' after task.timeout*1000+5000ms (task timeout + 5s grace); HARD_TIMEOUT rejection sets task to INTERRUPTED and releases capacity in finally block",
+      "files_modified": [
+        "src/task-runner.ts",
+        "src/mock-runner.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > non-cooperative runner is hard-timed-out and interrupted"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "R2-006",
+      "phase": "P1-R3",
+      "severity": "MEDIUM",
+      "root_cause": "claude_task tool created the task in SQLite before checking whether execution_mode had a registered runner or whether protocol_version was supported, producing orphaned CREATED tasks for unsupported inputs",
+      "correction": "Tool handler checks SUPPORTED_PROTOCOL ('1.0') and SUPPORTED_MODES ({'mock'}) before calling store.createTask(); rejected inputs return isError:true immediately without writing any task row",
+      "files_modified": [
+        "src/tools/claude-task.tool.ts"
+      ],
+      "regression_tests": [
+        "Process restart reconciliation (R2-006) > reconciles RUNNING → INTERRUPTED, QUEUED → executed, CREATED → re-queued on restart"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "SUPPORTED_MODES is a hardcoded Set; adding live modes in P2 requires updating this constant"
       ]
     }
   ]

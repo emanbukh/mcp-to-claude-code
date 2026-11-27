@@ -10,7 +10,7 @@ This service bridges external AI systems (ChatGPT) to local execution capabiliti
 4. **Prompt injection** via task instructions reaching execution agents
 5. **Denial of service** through resource exhaustion
 
-## Implemented Controls (P1-R2)
+## Implemented Controls (P1-R3)
 
 ### Network Isolation
 - Server binds exclusively to `127.0.0.1` — no external network access
@@ -39,12 +39,14 @@ Path security was hardened in P1-R2 to resolve symlinks before boundary checks.
   - Anthropic API keys (`ANTHROPIC_API_KEY=`)
 - Redaction occurs at the TaskRunner level before database writes
 
-### Artifact Access Boundaries (F-004)
+### Artifact Access Boundaries (F-004 / R2-001)
 
-File access via `claude_files` is restricted to registered artifacts only.
+File access via `claude_files` is restricted to registered artifacts only. Authorization was tightened further in P1-R3.
 
 - Read mode requires a path within `runtime/artifacts/` validated by `validatePath()`
-- When `project_id` is provided, `getArtifactByPath()` is called to verify the file is registered for that project; unregistered paths are denied with `isError: true`
+- `getArtifactByPath()` verifies the path is registered for the caller's `project_id`; unregistered paths are denied with `isError: true`
+- **Task binding (R2-001):** `artifact.task_id` is compared to the caller-supplied `task_id`; mismatches are denied. This prevents cross-task access within the same project.
+- **SHA-256 integrity (R2-001):** File contents are hashed on disk and compared to the registered `sha256`; any mismatch (tampering, file replacement) returns `isError: true` with an `Integrity check failed` error.
 - Cross-project isolation: project A cannot read project B artifacts
 - Dangerous file extensions always blocked regardless of registration: `.db`, `.db-wal`, `.db-shm`, `.key`, `.pem`, `.env*`
 - File size capped at 1 MB per read
@@ -57,15 +59,28 @@ File access via `claude_files` is restricted to registered artifacts only.
 - Budget range enforced: 0-100 USD (`budget_usd: z.number().min(0).max(100)`)
 - File reads capped at 1 MB
 
-### HTTP Transport Hardening (F-007: Origin validation, body limits, session management)
+### HTTP Transport Hardening (F-007 / R2-004: Origin validation, Host validation, body limits, session limits)
 
-The MCP HTTP endpoint was hardened in P1-R2 against DNS rebinding and session confusion attacks.
+The MCP HTTP endpoint was hardened in P1-R2 and further in P1-R3.
 
-- **Origin validation:** `isAllowedOrigin()` applied as Express middleware on `app.use("/mcp", ...)` before all MCP handlers. Permits: `undefined` (non-browser / same-origin), `localhost`, `127.0.0.1`, `::1`, `[::1]`. Rejects all external origins and malformed URLs with 403.
-- **DNS rebinding protection:** A malicious page loaded on a non-localhost domain cannot interact with the MCP endpoint even if it can resolve the hostname to 127.0.0.1, because the `Origin` header will not match.
+- **Origin validation (F-007):** `isAllowedOrigin()` applied as Express middleware on `app.use("/mcp", ...)`. Permits: `undefined`, `localhost`, `127.0.0.1`, `::1`, `[::1]`. Rejects all external origins and malformed URLs with 403.
+- **Host header validation (R2-004):** `isAllowedHost()` applied as a second middleware before origin validation. Strips optional port suffix and checks for localhost/127.0.0.1/::1. Returns 403 if `Host` is absent or external. Prevents spoofed-Host bypass when no Origin header is present.
+- **DNS rebinding protection:** Both Origin and Host checks must pass independently, eliminating the attack surface even for clients that omit Origin.
+- **Session limits (R2-004):** `MAX_SESSIONS = 100` — `POST /mcp` returns 503 when the session map is full. Prevents session table exhaustion.
+- **Session idle cleanup (R2-004):** Sessions idle for more than 30 minutes are pruned automatically by a `setInterval` running every 60 seconds.
 - **Body limit:** `express.json({ limit: "1mb" })` prevents oversized payloads.
-- **Method enforcement:** `GET /mcp → 405 Method Not Allowed` prevents accidental browser navigation that would create an unauthenticated session.
-- **Session-per-client transport:** Each new client session creates a fresh `McpServer + StreamableHTTPServerTransport` pair. Sessions are tracked by UUID in a `Map<string, transport>`. Requests with an unknown `Mcp-Session-Id` return 404. `DELETE /mcp` closes and removes the session cleanly.
+- **Method enforcement:** `GET /mcp → 405 Method Not Allowed` prevents accidental browser navigation.
+- **Session-per-client transport:** Each new client session creates a fresh `McpServer + StreamableHTTPServerTransport` pair. Sessions tracked by UUID. Unknown `Mcp-Session-Id` returns 404. `DELETE /mcp` closes and removes the session cleanly.
+
+### Non-Cooperative Execution Timeout (R2-005)
+
+A runner that ignores the AbortController signal can no longer run indefinitely.
+
+- `Promise.race([executionPromise, timeoutPromise])` is used in `TaskRunner._runTask()`
+- Cooperative signal: `AbortController.abort()` fires at `task.timeout` seconds
+- Hard kill: `timeoutPromise` rejects with `"HARD_TIMEOUT"` after `task.timeout + 5` seconds (5-second grace period)
+- On hard timeout: task is set to `INTERRUPTED`, concurrency slot is released in `finally`, and a log entry is written
+- Consequence: a non-cooperative runner cannot hold its capacity slot indefinitely regardless of its internal signal-handling behavior
 
 ### Process Isolation
 - External executables invoked via `execFile()` with argument arrays
@@ -96,7 +111,7 @@ The MCP HTTP endpoint was hardened in P1-R2 against DNS rebinding and session co
 - Credential revocation capability
 - Connection health monitoring
 
-## Security Testing Evidence (P1-R2 — 62 tests)
+## Security Testing Evidence (P1-R3 — 84 tests)
 
 | Test | File | Result |
 |------|------|--------|
@@ -119,6 +134,18 @@ The MCP HTTP endpoint was hardened in P1-R2 against DNS rebinding and session co
 | Origin: ::1 allowed (F-007) | tests/unit/http-hardening.test.ts | PASS — returns true |
 | Origin: external rejected (F-007) | tests/unit/http-hardening.test.ts | PASS — returns false |
 | Origin: malformed rejected (F-007) | tests/unit/http-hardening.test.ts | PASS — returns false |
+| Host: localhost accepted (R2-004) | tests/unit/http-hardening.test.ts | PASS — returns true |
+| Host: 127.0.0.1:3000 accepted (R2-004) | tests/unit/http-hardening.test.ts | PASS — returns true |
+| Host: undefined rejected (R2-004) | tests/unit/http-hardening.test.ts | PASS — returns false |
+| Host: external rejected (R2-004) | tests/unit/http-hardening.test.ts | PASS — returns false |
+| Artifact: missing task_id rejected (R2-001) | tests/unit/claude-files.test.ts | PASS — isError: true |
+| Artifact: wrong project_id rejected (R2-001) | tests/unit/claude-files.test.ts | PASS — isError: true |
+| Artifact: wrong task_id rejected (R2-001) | tests/unit/claude-files.test.ts | PASS — isError: true |
+| Artifact: unregistered path rejected (R2-001) | tests/unit/claude-files.test.ts | PASS — isError: true |
+| Artifact: sha256 mismatch rejected (R2-001) | tests/unit/claude-files.test.ts | PASS — "Integrity check failed" |
+| Artifact: symlink escape rejected (R2-001) | tests/unit/claude-files.test.ts | PASS — isError: true |
+| Artifact: valid authorized read succeeds (R2-001) | tests/unit/claude-files.test.ts | PASS — content returned |
+| Non-cooperative runner hard-timed-out (R2-005) | tests/unit/task-runner.test.ts | PASS — INTERRUPTED, capacity released |
 | Nonexistent task error | tests/integration/server.test.ts | PASS — isError: true |
 
 ## Mandatory Gates (P1-R2 Status)
