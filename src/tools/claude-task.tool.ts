@@ -47,6 +47,24 @@ export function registerTaskTool(
     },
     async (params) => {
       try {
+        // R2-006: Reject unsupported protocol versions
+        const SUPPORTED_PROTOCOL = "1.0";
+        if (params.protocol_version !== SUPPORTED_PROTOCOL) {
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify({ error: `Unsupported protocol version: ${params.protocol_version}. Supported: ${SUPPORTED_PROTOCOL}` }) }],
+            isError: true,
+          };
+        }
+
+        // R2-006: Reject unavailable execution modes before creating the task
+        const SUPPORTED_MODES = new Set(["mock"]);
+        if (!SUPPORTED_MODES.has(params.execution_mode)) {
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify({ error: `Execution mode '${params.execution_mode}' is not currently available. Supported: mock` }) }],
+            isError: true,
+          };
+        }
+
         const { task, created } = store.createTask({
           project_id: params.project_id,
           mission_id: params.mission_id,

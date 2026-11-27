@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { isAllowedOrigin } from "../../src/security.js";
+import { isAllowedOrigin, isAllowedHost } from "../../src/security.js";
 
 describe("HTTP transport hardening (F-007)", () => {
   describe("origin validation", () => {
@@ -31,6 +31,30 @@ describe("HTTP transport hardening (F-007)", () => {
 
     it("rejects malformed origins", () => {
       expect(isAllowedOrigin("not-a-url")).toBe(false);
+    });
+  });
+
+  describe("host validation (R2-004)", () => {
+    it("accepts localhost", () => {
+      expect(isAllowedHost("localhost")).toBe(true);
+    });
+
+    it("accepts 127.0.0.1:3000", () => {
+      expect(isAllowedHost("127.0.0.1:3000")).toBe(true);
+    });
+
+    it("accepts localhost:3000", () => {
+      expect(isAllowedHost("localhost:3000")).toBe(true);
+    });
+
+    it("rejects undefined host", () => {
+      expect(isAllowedHost(undefined)).toBe(false);
+    });
+
+    it("rejects external hostnames", () => {
+      expect(isAllowedHost("evil.com")).toBe(false);
+      expect(isAllowedHost("192.168.1.1:3000")).toBe(false);
+      expect(isAllowedHost("example.com:8080")).toBe(false);
     });
   });
 });

@@ -4,7 +4,7 @@ import { initDatabase } from "../../src/db.js";
 import { TaskStore } from "../../src/task-store.js";
 import { TaskRunner, ExecutionRunner } from "../../src/task-runner.js";
 import { TaskStatus } from "../../src/schemas.js";
-import { mockRunner, createSlowMockRunner } from "../../src/mock-runner.js";
+import { mockRunner, createSlowMockRunner, createNonCooperativeRunner } from "../../src/mock-runner.js";
 
 function createMemoryStore(): { db: Database.Database; store: TaskStore } {
   const db = new Database(":memory:");
@@ -281,4 +281,189 @@ describe("TaskRunner", () => {
     expect(messages.some((m) => m.toLowerCase().includes("claimed") || m.toLowerCase().includes("running"))).toBe(true);
     expect(messages.some((m) => m.toLowerCase().includes("completed"))).toBe(true);
   });
+
+  // R2-002: Runner that returns { invalid: true } → FAILED with validation error
+  it("rejects runner result missing success/summary (invalid shape)", async () => {
+    const badRunner: ExecutionRunner = async () => {
+      return { invalid: true } as unknown as import("../../src/task-runner.js").RunnerResult;
+    };
+
+    const runners = new Map([["mock", badRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-bad1",
+      objective: "Bad result shape",
+      instructions: "Return invalid",
+    });
+
+    await runner.execute(task.task_id);
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.FAILED);
+    expect(updated!.summary).toContain("Runner produced invalid result");
+  });
+
+  // R2-002: Runner that returns wrong types
+  it("rejects runner result with wrong types (success='yes', summary=123)", async () => {
+    const badRunner: ExecutionRunner = async () => {
+      return { success: "yes", summary: 123 } as unknown as import("../../src/task-runner.js").RunnerResult;
+    };
+
+    const runners = new Map([["mock", badRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-bad2",
+      objective: "Wrong types",
+      instructions: "Return wrong types",
+    });
+
+    await runner.execute(task.task_id);
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.FAILED);
+    expect(updated!.summary).toContain("Runner produced invalid result");
+  });
+
+  // R2-002: Runner that returns invalid nested usage
+  it("rejects runner result with invalid nested usage (cost_usd='free')", async () => {
+    const badRunner: ExecutionRunner = async () => {
+      return { success: true, summary: "ok", usage: { cost_usd: "free" } } as unknown as import("../../src/task-runner.js").RunnerResult;
+    };
+
+    const runners = new Map([["mock", badRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-bad3",
+      objective: "Invalid nested",
+      instructions: "Return invalid nested",
+    });
+
+    await runner.execute(task.task_id);
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.FAILED);
+    expect(updated!.summary).toContain("Runner produced invalid result");
+  });
+
+  // R2-002: Valid result still works
+  it("valid runner result still reaches EXECUTION_COMPLETED", async () => {
+    const runners = new Map([["mock", mockRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-valid",
+      objective: "Valid result",
+      instructions: "Return valid",
+    });
+
+    await runner.execute(task.task_id);
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.EXECUTION_COMPLETED);
+  });
+
+  // R2-003: Two simultaneous execute() calls on same task — only one runner invocation
+  it("atomic claim prevents double execution of same task", async () => {
+    let runCount = 0;
+    const countingRunner: ExecutionRunner = async (task, signal) => {
+      runCount++;
+      return mockRunner(task, signal);
+    };
+
+    const runners = new Map([["mock", countingRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-cas",
+      objective: "CAS test",
+      instructions: "Only run once",
+    });
+
+    // Fire two execute calls simultaneously
+    await Promise.all([
+      runner.execute(task.task_id),
+      runner.execute(task.task_id),
+    ]);
+
+    // Only one should have actually run the runner
+    expect(runCount).toBe(1);
+  });
+
+  // R2-003: Execute on a CANCELLED task → skipped
+  it("execute on CANCELLED task is skipped", async () => {
+    let runCount = 0;
+    const countingRunner: ExecutionRunner = async (task, signal) => {
+      runCount++;
+      return mockRunner(task, signal);
+    };
+
+    const runners = new Map([["mock", countingRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-skip1",
+      objective: "Skip me",
+      instructions: "Already cancelled",
+    });
+    store.cancelTask(task.task_id, "pre-cancelled");
+
+    await runner.execute(task.task_id);
+    // The task is CANCELLED, so execute sets it to VALIDATED which then fails to claim
+    // from VALIDATED (since it's CANCELLED)
+    expect(runCount).toBe(0);
+  });
+
+  // R2-003: Execute on EXECUTION_COMPLETED task → skipped
+  it("execute on EXECUTION_COMPLETED task is skipped", async () => {
+    let runCount = 0;
+    const countingRunner: ExecutionRunner = async (task, signal) => {
+      runCount++;
+      return mockRunner(task, signal);
+    };
+
+    const runners = new Map([["mock", countingRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-skip2",
+      objective: "Already done",
+      instructions: "Already completed",
+    });
+
+    // Execute it once normally
+    await runner.execute(task.task_id);
+    expect(runCount).toBe(1);
+
+    // Try to execute again - should not run
+    await runner.execute(task.task_id);
+    expect(runCount).toBe(1);
+  });
+
+  // R2-005: Non-cooperative runner → INTERRUPTED within ~6s
+  it("non-cooperative runner is hard-timed-out and interrupted", async () => {
+    const ncRunner = createNonCooperativeRunner();
+    const runners = new Map([["mock", ncRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-nc",
+      objective: "Non-cooperative",
+      instructions: "Ignores abort",
+      timeout: 1, // 1 second timeout
+    });
+
+    const start = Date.now();
+    await runner.execute(task.task_id);
+    const elapsed = Date.now() - start;
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.INTERRUPTED);
+    expect(elapsed).toBeLessThan(10000); // Should complete within ~6s (1s + 5s grace)
+
+    // Verify capacity was released
+    expect(runner.getActiveCount()).toBe(0);
+  }, 15000);
 });

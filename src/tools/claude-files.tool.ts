@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import path from "node:path";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import { Config } from "../config.js";
 import { TaskStore } from "../task-store.js";
 import { validatePath } from "../security.js";
@@ -24,7 +25,7 @@ function isBlockedFilename(filename: string): boolean {
   return false;
 }
 
-export function registerFilesTool(server: McpServer, config: Config, store?: TaskStore): void {
+export function registerFilesTool(server: McpServer, config: Config, store: TaskStore): void {
   const artifactsDir = path.join(config.runtimeDir, "artifacts");
 
   server.tool(
@@ -37,9 +38,9 @@ export function registerFilesTool(server: McpServer, config: Config, store?: Tas
         .describe("'list' to list registered artifacts, 'read' to read file contents"),
       project_id: z
         .string()
-        .optional()
-        .describe("Project ID to scope artifact listing"),
-      task_id: z.string().optional().describe("Optional task ID to filter artifacts"),
+        .min(1)
+        .describe("Project ID to scope artifact listing (required)"),
+      task_id: z.string().optional().describe("Task ID to filter artifacts (required for read mode)"),
       path: z
         .string()
         .optional()
@@ -57,12 +58,53 @@ export function registerFilesTool(server: McpServer, config: Config, store?: Tas
         const isReadMode = params.mode === "read" || params.read;
 
         if (isReadMode) {
+          if (!params.task_id) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({ error: "task_id is required for read mode" }, null, 2),
+                },
+              ],
+              isError: true,
+            };
+          }
+
           if (!params.path) {
             return {
               content: [
                 {
                   type: "text" as const,
                   text: JSON.stringify({ error: "path is required for read mode" }, null, 2),
+                },
+              ],
+              isError: true,
+            };
+          }
+
+          // Verify task exists and belongs to the project
+          const task = store.getTask(params.task_id);
+          if (!task) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({ error: `Task not found: ${params.task_id}` }, null, 2),
+                },
+              ],
+              isError: true,
+            };
+          }
+          if (task.project_id !== params.project_id) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(
+                    { error: `Task ${params.task_id} does not belong to project ${params.project_id}` },
+                    null,
+                    2
+                  ),
                 },
               ],
               isError: true,
@@ -92,25 +134,47 @@ export function registerFilesTool(server: McpServer, config: Config, store?: Tas
           const basePath = path.join(artifactsDir, params.path);
           const resolvedPath = validatePath(basePath, [artifactsDir]);
 
-          // Check artifact is registered (if store available)
-          if (store && params.project_id) {
-            const relativePath = path.relative(artifactsDir, resolvedPath);
-            const artifact = store.getArtifactByPath(params.project_id, relativePath);
-            if (!artifact) {
-              return {
-                content: [
-                  {
-                    type: "text" as const,
-                    text: JSON.stringify(
-                      { error: `File is not a registered artifact: ${params.path}` },
-                      null,
-                      2
-                    ),
-                  },
-                ],
-                isError: true,
-              };
-            }
+          // Verify artifact is registered for this task+project
+          // Use canonicalized artifactsDir to match resolvedPath (which is already canonical)
+          let canonicalArtifactsDir: string;
+          try {
+            canonicalArtifactsDir = fs.realpathSync(artifactsDir);
+          } catch {
+            canonicalArtifactsDir = artifactsDir;
+          }
+          const relativePath = path.relative(canonicalArtifactsDir, resolvedPath);
+          const artifact = store.getArtifactByPath(params.project_id, relativePath);
+          if (!artifact) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(
+                    { error: `File is not a registered artifact: ${params.path}` },
+                    null,
+                    2
+                  ),
+                },
+              ],
+              isError: true,
+            };
+          }
+
+          // Verify artifact belongs to the specified task
+          if (artifact.task_id !== params.task_id) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(
+                    { error: `Artifact is not registered for task ${params.task_id}` },
+                    null,
+                    2
+                  ),
+                },
+              ],
+              isError: true,
+            };
           }
 
           const stat = fs.statSync(resolvedPath);
@@ -149,7 +213,26 @@ export function registerFilesTool(server: McpServer, config: Config, store?: Tas
             };
           }
 
-          const contents = fs.readFileSync(resolvedPath, "utf-8");
+          // Integrity check: compute sha256 of file on disk and compare to registered hash
+          const fileBuffer = fs.readFileSync(resolvedPath);
+          const diskHash = crypto.createHash("sha256").update(fileBuffer).digest("hex");
+          if (diskHash !== artifact.sha256) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(
+                    { error: `Integrity check failed: artifact has been modified since registration (expected sha256 ${artifact.sha256}, got ${diskHash})` },
+                    null,
+                    2
+                  ),
+                },
+              ],
+              isError: true,
+            };
+          }
+
+          const contents = fileBuffer.toString("utf-8");
           const redacted = redactSecrets(contents);
 
           return {
@@ -157,38 +240,20 @@ export function registerFilesTool(server: McpServer, config: Config, store?: Tas
           };
         } else {
           // List mode: show registered artifacts
-          if (store && params.project_id) {
-            const artifacts = store.getArtifacts(params.project_id, params.task_id);
-            const response = {
-              project_id: params.project_id,
-              task_id: params.task_id ?? null,
-              artifacts: artifacts.map((a) => ({
-                filename: a.filename,
-                path: a.path,
-                sha256: a.sha256,
-                size_bytes: a.size_bytes,
-                content_type: a.content_type,
-                registered_at: a.registered_at,
-                task_id: a.task_id,
-              })),
-            };
-            return {
-              content: [{ type: "text" as const, text: JSON.stringify(response, null, 2) }],
-            };
-          }
-
-          // Fallback: list artifacts directory if no store/project_id
-          fs.mkdirSync(artifactsDir, { recursive: true });
-          const entries = fs.readdirSync(artifactsDir, { withFileTypes: true });
-
+          const artifacts = store.getArtifacts(params.project_id, params.task_id);
           const response = {
-            path: artifactsDir,
-            entries: entries.map((entry) => ({
-              name: entry.name,
-              type: entry.isFile() ? "file" : entry.isDirectory() ? "directory" : "other",
+            project_id: params.project_id,
+            task_id: params.task_id ?? null,
+            artifacts: artifacts.map((a) => ({
+              filename: a.filename,
+              path: a.path,
+              sha256: a.sha256,
+              size_bytes: a.size_bytes,
+              content_type: a.content_type,
+              registered_at: a.registered_at,
+              task_id: a.task_id,
             })),
           };
-
           return {
             content: [{ type: "text" as const, text: JSON.stringify(response, null, 2) }],
           };

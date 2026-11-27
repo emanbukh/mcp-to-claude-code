@@ -40,6 +40,12 @@ export class TaskRunner {
       throw new Error(`Task not found: ${taskId}`);
     }
 
+    // Guard: only CREATED tasks can enter the execute flow
+    if (task.status !== TaskStatus.CREATED) {
+      this.store.appendLog(taskId, "info", `Skipping execute: task is ${task.status}, not CREATED`);
+      return;
+    }
+
     // Log validation
     this.store.appendLog(taskId, "info", "Task validated for execution");
     this.store.updateStatus(taskId, TaskStatus.VALIDATED);
@@ -59,10 +65,18 @@ export class TaskRunner {
       return;
     }
 
-    await this._runTask(taskId, task, runner);
+    await this._runTask(taskId, task, runner, TaskStatus.VALIDATED);
   }
 
-  private async _runTask(taskId: string, task: TaskRow, runner: ExecutionRunner): Promise<void> {
+  private async _runTask(taskId: string, task: TaskRow, runner: ExecutionRunner, claimFrom?: TaskStatus): Promise<void> {
+    // Atomic claim: transition to RUNNING via CAS
+    const fromStatus = claimFrom ?? TaskStatus.QUEUED;
+    const claimed = this.store.claimTask(taskId, fromStatus);
+    if (!claimed) {
+      this.store.appendLog(taskId, "info", `Task claim failed (expected status ${fromStatus}), skipping execution`);
+      return;
+    }
+
     const controller = new AbortController();
     this.activeAborts.set(taskId, controller);
     this.activeTasks++;
@@ -75,21 +89,34 @@ export class TaskRunner {
       controller.abort(new Error(`Execution timeout: ${task.timeout}s`));
     }, task.timeout * 1000);
 
-    this.store.updateStatus(taskId, TaskStatus.RUNNING, {
-      executor: task.execution_mode,
-    });
     this.store.appendLog(taskId, "info", `Execution claimed by runner: ${task.execution_mode}`);
 
     try {
-      const rawResult = await runner(task, controller.signal);
+      // R2-005: Non-cooperative execution timeout via Promise.race
+      const raceTimeout = task.timeout * 1000 + 5000; // 5s grace after abort signal
+      const executionPromise = runner(task, controller.signal);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error("HARD_TIMEOUT")), raceTimeout);
+      });
+      const rawResult = await Promise.race([executionPromise, timeoutPromise]);
 
       // Validate runner result with Zod schema
       const parseResult = RunnerResultSchema.safeParse(rawResult);
-      const runnerResult: RunnerResult = parseResult.success ? parseResult.data as RunnerResult : rawResult;
 
       if (!parseResult.success) {
-        this.store.appendLog(taskId, "warn", `Runner result failed validation: ${parseResult.error.message}`);
+        const sanitizedErrors = parseResult.error.issues
+          .map((i) => `${i.path.join(".")}: ${i.message}`)
+          .join("; ");
+        const errorMsg = `Runner produced invalid result: ${redactSecrets(sanitizedErrors)}`;
+        this.store.appendLog(taskId, "error", errorMsg);
+        this.store.updateStatus(taskId, TaskStatus.FAILED, {
+          summary: errorMsg,
+          errors: JSON.stringify([errorMsg]),
+        });
+        return;
       }
+
+      const runnerResult: RunnerResult = parseResult.data as RunnerResult;
 
       if (controller.signal.aborted) {
         if (timedOut) {
@@ -162,6 +189,16 @@ export class TaskRunner {
         });
       }
     } catch (err: unknown) {
+      // R2-005: Non-cooperative runner hard timeout
+      if (err instanceof Error && err.message === "HARD_TIMEOUT") {
+        this.store.appendLog(taskId, "error", "Non-cooperative runner: execution did not terminate after abort signal");
+        this.store.updateStatus(taskId, TaskStatus.INTERRUPTED, {
+          summary: "Non-cooperative runner: hard timeout after abort signal",
+          errors: JSON.stringify(["Non-cooperative runner: execution did not terminate after abort signal"]),
+        });
+        return;
+      }
+
       if (
         err instanceof Error &&
         (controller.signal.aborted || err.name === "AbortError")
@@ -216,7 +253,7 @@ export class TaskRunner {
 
       this.store.appendLog(task.task_id, "info", "Dequeued for execution");
       // Fire-and-forget; errors handled inside _runTask
-      this._runTask(task.task_id, task, runner).catch(() => {});
+      this._runTask(task.task_id, task, runner, TaskStatus.QUEUED).catch(() => {});
     }
   }
 
@@ -238,11 +275,22 @@ export class TaskRunner {
       interrupted.push(task.task_id);
     }
 
+    // CREATED and VALIDATED tasks never got to execution — re-queue them
+    const preExecution = this.store.getPreExecutionTasks();
+    for (const task of preExecution) {
+      this.store.updateStatus(task.task_id, TaskStatus.QUEUED);
+      this.store.appendLog(task.task_id, "info", "Re-queued after server restart (was " + task.status + ")");
+      requeued.push(task.task_id);
+    }
+
     // QUEUED tasks can be re-dispatched
     const queued = this.store.getQueuedTasks();
     for (const task of queued) {
-      this.store.appendLog(task.task_id, "info", "Re-queued after server restart");
-      requeued.push(task.task_id);
+      // Avoid double-counting tasks we just moved to QUEUED
+      if (!requeued.includes(task.task_id)) {
+        this.store.appendLog(task.task_id, "info", "Re-queued after server restart");
+        requeued.push(task.task_id);
+      }
     }
 
     // Drain queue to dispatch any requeued tasks

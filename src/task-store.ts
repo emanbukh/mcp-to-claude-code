@@ -350,6 +350,33 @@ export class TaskStore {
       .all(taskId);
   }
 
+  /**
+   * Atomically claim a task for execution using CAS (compare-and-swap).
+   * Returns true if the claim succeeded (task was in expected status and is now RUNNING).
+   */
+  claimTask(taskId: string, fromStatus: TaskStatus): boolean {
+    const now = new Date().toISOString();
+    const result = this.db.prepare(
+      "UPDATE tasks SET status = ?, updated_at = ?, started_at = ? WHERE task_id = ? AND status = ?"
+    ).run(TaskStatus.RUNNING, now, now, taskId, fromStatus);
+    if (result.changes > 0) {
+      this.recordTransition(taskId, fromStatus, TaskStatus.RUNNING, "Atomic claim");
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Get tasks in CREATED or VALIDATED status (for startup reconciliation).
+   */
+  getPreExecutionTasks(): TaskRow[] {
+    return this.db
+      .prepare<[], TaskRow>(
+        `SELECT * FROM tasks WHERE status IN ('${TaskStatus.CREATED}', '${TaskStatus.VALIDATED}') ORDER BY created_at ASC`
+      )
+      .all();
+  }
+
   // Artifact methods
   registerArtifact(artifact: {
     task_id: string;

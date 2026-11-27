@@ -77,3 +77,15 @@ export function createSlowMockRunner(delayMs: number): ExecutionRunner {
     };
   };
 }
+
+/**
+ * Creates a non-cooperative runner that ignores the abort signal entirely.
+ * Useful for testing hard timeout behavior.
+ */
+export function createNonCooperativeRunner(): ExecutionRunner {
+  return async (_task: TaskRow, _signal: AbortSignal): Promise<RunnerResult> => {
+    // Ignores abort signal entirely, runs for 60 seconds
+    await new Promise(resolve => setTimeout(resolve, 60000));
+    return { success: true, summary: "Should never complete in tests" };
+  };
+}

@@ -16,6 +16,7 @@ export interface TestContext {
   db: Database.Database;
   store: TaskStore;
   runner: TaskRunner;
+  runtimeDir: string;
   cleanup: () => Promise<void>;
 }
 
@@ -32,6 +33,7 @@ export async function createTestContext(): Promise<TestContext> {
   // Config
   const runtimeDir = `/tmp/mcp-test-${Date.now()}`;
   fs.mkdirSync(runtimeDir, { recursive: true });
+  fs.mkdirSync(path.join(runtimeDir, "artifacts"), { recursive: true });
 
   // Create a fake claude binary that outputs a version string
   const fakeClaude = path.join(runtimeDir, "claude");
@@ -65,6 +67,7 @@ export async function createTestContext(): Promise<TestContext> {
     db,
     store,
     runner,
+    runtimeDir,
     cleanup: async () => {
       await client.close();
       await mcpServer.close();

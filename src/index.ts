@@ -13,7 +13,7 @@ import { TaskStore } from "./task-store.js";
 import { TaskRunner } from "./task-runner.js";
 import { mockRunner } from "./mock-runner.js";
 import { registerAllTools } from "./register-tools.js";
-import { isAllowedOrigin } from "./security.js";
+import { isAllowedOrigin, isAllowedHost, redactSecrets } from "./security.js";
 import type { Config } from "./config.js";
 
 function checkPortAvailable(port: number): Promise<boolean> {
@@ -30,7 +30,10 @@ function checkPortAvailable(port: number): Promise<boolean> {
 }
 
 // Track active transports by session ID
+const MAX_SESSIONS = 100;
+const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 const transports = new Map<string, StreamableHTTPServerTransport>();
+const sessionLastActivity = new Map<string, number>();
 
 function createMcpServer(
   config: Config,
@@ -79,6 +82,16 @@ async function main(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: "1mb" }));
 
+  // Host validation middleware for /mcp
+  app.use("/mcp", (req, res, next) => {
+    const host = req.headers.host;
+    if (!isAllowedHost(host)) {
+      res.status(403).json({ error: "Forbidden: non-localhost host" });
+      return;
+    }
+    next();
+  });
+
   // Origin validation middleware for /mcp
   app.use("/mcp", (req, res, next) => {
     const origin = req.headers.origin as string | undefined;
@@ -103,6 +116,7 @@ async function main(): Promise<void> {
       if (sessionId && transports.has(sessionId)) {
         // Route to existing session transport
         const transport = transports.get(sessionId)!;
+        sessionLastActivity.set(sessionId, Date.now());
         await transport.handleRequest(req, res, req.body);
         return;
       }
@@ -110,6 +124,12 @@ async function main(): Promise<void> {
       // If session ID was provided but not found, reject
       if (sessionId) {
         res.status(404).json({ error: "Session not found" });
+        return;
+      }
+
+      // Check session limit before creating new session
+      if (transports.size >= MAX_SESSIONS) {
+        res.status(503).json({ error: "Too many active sessions" });
         return;
       }
 
@@ -122,6 +142,7 @@ async function main(): Promise<void> {
       transport.onclose = () => {
         if (transport.sessionId) {
           transports.delete(transport.sessionId);
+          sessionLastActivity.delete(transport.sessionId);
         }
       };
 
@@ -132,9 +153,11 @@ async function main(): Promise<void> {
       // Store the transport after handling (session ID is set during initialize)
       if (transport.sessionId) {
         transports.set(transport.sessionId, transport);
+        sessionLastActivity.set(transport.sessionId, Date.now());
       }
     } catch (err) {
-      console.error("MCP request error:", err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error("MCP request error:", redactSecrets(errMsg));
       if (!res.headersSent) {
         res.status(500).json({ error: "Internal server error" });
       }
@@ -152,6 +175,7 @@ async function main(): Promise<void> {
       const transport = transports.get(sessionId)!;
       await transport.close();
       transports.delete(sessionId);
+      sessionLastActivity.delete(sessionId);
       res.status(200).end();
     } else {
       res.status(404).json({ error: "Session not found" });
@@ -163,6 +187,21 @@ async function main(): Promise<void> {
     res.json({ status: "ok", version: "0.1.0" });
   });
 
+  // Session cleanup: prune sessions idle for >30 minutes
+  const sessionCleanupInterval = setInterval(() => {
+    const now = Date.now();
+    for (const [sessionId, lastActivity] of sessionLastActivity.entries()) {
+      if (now - lastActivity > SESSION_IDLE_TIMEOUT_MS) {
+        const transport = transports.get(sessionId);
+        if (transport) {
+          transport.close().catch(() => {});
+          transports.delete(sessionId);
+        }
+        sessionLastActivity.delete(sessionId);
+      }
+    }
+  }, 60_000); // Check every minute
+
   // Start listening
   const server = app.listen(config.port, "127.0.0.1", () => {
     console.log(`MCP server listening at http://127.0.0.1:${config.port}/mcp`);
@@ -172,11 +211,13 @@ async function main(): Promise<void> {
   // Graceful shutdown
   const shutdown = () => {
     console.log("Shutting down...");
+    clearInterval(sessionCleanupInterval);
     // Close all active transports
     for (const transport of transports.values()) {
       transport.close().catch(() => {});
     }
     transports.clear();
+    sessionLastActivity.clear();
     server.close(() => {
       db.close();
       process.exit(0);

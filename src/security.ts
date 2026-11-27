@@ -78,6 +78,23 @@ export function isAllowedOrigin(origin: string | undefined): boolean {
 }
 
 /**
+ * Checks if an HTTP Host header value is from localhost.
+ * Returns true for localhost, 127.0.0.1, ::1 (with optional port).
+ * Returns false for undefined or external hostnames.
+ */
+export function isAllowedHost(host: string | undefined): boolean {
+  if (!host) return false;
+  // Strip port if present
+  const hostname = host.replace(/:\d+$/, "");
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "[::1]"
+  );
+}
+
+/**
  * Redacts secrets from text, replacing them with "[REDACTED]".
  */
 export function redactSecrets(text: string): string {
