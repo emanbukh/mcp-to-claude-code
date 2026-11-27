@@ -1,0 +1,287 @@
+[
+  {
+    "name": "claude_health",
+    "description": "Check system health: Claude Code availability, Hermes connectivity, service status. No paid model calls.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "claude_task",
+    "description": "Submit a structured task for async execution. Returns task_id and trace_id immediately. Use claude_status/claude_result to poll.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Project identifier for grouping tasks"
+        },
+        "mission_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional mission identifier"
+        },
+        "parent_task_id": {
+          "type": "string",
+          "description": "Optional parent task ID for hierarchical tasks"
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000,
+          "description": "High-level goal of the task"
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50000,
+          "description": "Detailed instructions for executing the task"
+        },
+        "source_references": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional source reference URLs or paths"
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional constraints on execution"
+        },
+        "acceptance_criteria": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional acceptance criteria"
+        },
+        "required_deliverables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional required deliverables"
+        },
+        "execution_mode": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "hermes",
+            "script",
+            "mock"
+          ],
+          "default": "mock",
+          "description": "Execution backend: claude (Claude Code CLI), hermes, script, or mock"
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 300,
+          "description": "Task timeout in seconds (1-3600, default 300)"
+        },
+        "retry_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "default": 0,
+          "description": "Max retries (0-5)"
+        },
+        "budget_usd": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Optional budget cap in USD"
+        },
+        "risk_classification": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ],
+          "default": "low",
+          "description": "Risk level classification"
+        },
+        "protocol_version": {
+          "type": "string",
+          "default": "1.0",
+          "description": "Protocol version"
+        },
+        "idempotency_key": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional idempotency key to prevent duplicate task creation"
+        }
+      },
+      "required": [
+        "project_id",
+        "objective",
+        "instructions"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "claude_status",
+    "description": "Get the current status of a submitted task. Returns status, executor, and timestamps.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The task ID returned by claude_task"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "claude_result",
+    "description": "Retrieve the full result of a completed task including output, artifacts, errors, warnings, and usage statistics.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The task ID returned by claude_task"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "claude_cancel",
+    "description": "Cancel a running or queued task. Has no effect on already-completed or failed tasks.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The task ID to cancel"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional reason for cancellation"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "claude_logs",
+    "description": "Retrieve execution logs for a task. Supports pagination via offset and limit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The task ID to retrieve logs for"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Number of log entries to skip (for pagination)"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 100,
+          "description": "Maximum number of log entries to return (1-1000, default 100)"
+        }
+      },
+      "required": [
+        "task_id"
+      ],
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "claude_files",
+    "description": "List or read registered artifact files. Use mode='list' to see artifacts, mode='read' to get file contents (max 1 MB).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "list",
+            "read"
+          ],
+          "default": "list",
+          "description": "'list' to list registered artifacts, 'read' to read file contents"
+        },
+        "project_id": {
+          "type": "string",
+          "description": "Project ID to scope artifact listing"
+        },
+        "task_id": {
+          "type": "string",
+          "description": "Optional task ID to filter artifacts"
+        },
+        "path": {
+          "type": "string",
+          "description": "Relative path within runtime/artifacts/ directory (required for read mode)"
+        },
+        "read": {
+          "type": "boolean",
+          "default": false,
+          "description": "Deprecated: use mode='read' instead. If true, read file contents."
+        }
+      },
+      "additionalProperties": false,
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  }
+]

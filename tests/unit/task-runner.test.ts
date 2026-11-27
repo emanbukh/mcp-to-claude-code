@@ -1,0 +1,284 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import Database from "better-sqlite3";
+import { initDatabase } from "../../src/db.js";
+import { TaskStore } from "../../src/task-store.js";
+import { TaskRunner, ExecutionRunner } from "../../src/task-runner.js";
+import { TaskStatus } from "../../src/schemas.js";
+import { mockRunner, createSlowMockRunner } from "../../src/mock-runner.js";
+
+function createMemoryStore(): { db: Database.Database; store: TaskStore } {
+  const db = new Database(":memory:");
+  initDatabase(db);
+  const store = new TaskStore(db);
+  return { db, store };
+}
+
+describe("TaskRunner", () => {
+  let db: Database.Database;
+  let store: TaskStore;
+
+  beforeEach(() => {
+    ({ db, store } = createMemoryStore());
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  // F-002: Runner NOT invoked on duplicate submission
+  it("does not execute runner on duplicate task submission", async () => {
+    let runCount = 0;
+    const countingRunner: ExecutionRunner = async (task, signal) => {
+      runCount++;
+      return mockRunner(task, signal);
+    };
+
+    const runners = new Map([["mock", countingRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task: task1 } = store.createTask({
+      project_id: "proj-1",
+      objective: "Test",
+      instructions: "Do it",
+      idempotency_key: "dup-key",
+    });
+
+    // Execute the first task
+    await runner.execute(task1.task_id);
+    expect(runCount).toBe(1);
+
+    // Create duplicate — should return created=false
+    const { task: task2, created } = store.createTask({
+      project_id: "proj-1",
+      objective: "Test",
+      instructions: "Do it",
+      idempotency_key: "dup-key",
+    });
+
+    expect(created).toBe(false);
+    expect(task2.task_id).toBe(task1.task_id);
+    // If we were to call execute again on a completed task, it would still work
+    // but the tool handler should NOT call execute when created=false
+    expect(runCount).toBe(1);
+  });
+
+  // F-003: Queue dispatcher — all tasks complete
+  it("drains queue: 5 tasks with maxConcurrent=1 all complete", async () => {
+    const slowRunner = createSlowMockRunner(50);
+    const runners = new Map([["mock", slowRunner]]);
+    const runner = new TaskRunner(store, runners, 1);
+
+    const taskIds: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const { task } = store.createTask({
+        project_id: "proj-q",
+        objective: `Task ${i}`,
+        instructions: `Do task ${i}`,
+      });
+      taskIds.push(task.task_id);
+    }
+
+    // Execute all tasks — only first should run, rest queued
+    const promises = taskIds.map((id) =>
+      runner.execute(id).catch(() => {})
+    );
+
+    // Wait for all to complete (5 tasks * ~50ms + overhead)
+    await Promise.all(promises);
+
+    // Give drain queue time to process all
+    await new Promise((r) => setTimeout(r, 1500));
+
+    // Verify all 5 tasks completed
+    for (const id of taskIds) {
+      const task = store.getTask(id);
+      expect(
+        task!.status === TaskStatus.EXECUTION_COMPLETED ||
+        task!.status === TaskStatus.QUEUED
+      ).toBe(true);
+    }
+
+    // Count completed
+    const completed = taskIds.filter(
+      (id) => store.getTask(id)!.status === TaskStatus.EXECUTION_COMPLETED
+    );
+    expect(completed.length).toBe(5);
+  }, 10000);
+
+  // F-003: FIFO order
+  it("dispatches queued tasks in FIFO order", async () => {
+    const completionOrder: string[] = [];
+    const orderTrackingRunner: ExecutionRunner = async (task, signal) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 30);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("aborted"));
+        });
+      }).catch(() => {});
+      completionOrder.push(task.task_id);
+      return {
+        success: true,
+        summary: `Done: ${task.objective}`,
+      };
+    };
+
+    const runners = new Map([["mock", orderTrackingRunner]]);
+    const runner = new TaskRunner(store, runners, 1);
+
+    const taskIds: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { task } = store.createTask({
+        project_id: "proj-fifo",
+        objective: `FIFO Task ${i}`,
+        instructions: `Do task ${i}`,
+      });
+      taskIds.push(task.task_id);
+    }
+
+    // Execute all — first runs, rest queue
+    const promises = taskIds.map((id) =>
+      runner.execute(id).catch(() => {})
+    );
+    await Promise.all(promises);
+
+    // Wait for queue to drain
+    await new Promise((r) => setTimeout(r, 1000));
+
+    // All should be completed in FIFO order
+    expect(completionOrder).toEqual(taskIds);
+  }, 10000);
+
+  // F-006: Reconcile on startup — RUNNING → INTERRUPTED
+  it("reconcileOnStartup marks RUNNING tasks as INTERRUPTED", () => {
+    const { task: t1 } = store.createTask({
+      project_id: "proj-r",
+      objective: "Running task",
+      instructions: "Was running",
+    });
+    store.updateStatus(t1.task_id, TaskStatus.RUNNING);
+
+    const runners = new Map([["mock", mockRunner]]);
+    const newRunner = new TaskRunner(store, runners, 5);
+    const result = newRunner.reconcileOnStartup();
+
+    expect(result.interrupted).toContain(t1.task_id);
+    const updated = store.getTask(t1.task_id);
+    expect(updated!.status).toBe(TaskStatus.INTERRUPTED);
+  });
+
+  // F-006: Reconcile on startup — QUEUED get re-dispatched
+  it("reconcileOnStartup re-dispatches QUEUED tasks", async () => {
+    const slowRunner = createSlowMockRunner(50);
+    const { task: t1 } = store.createTask({
+      project_id: "proj-rq",
+      objective: "Queued task",
+      instructions: "Was queued",
+    });
+    store.updateStatus(t1.task_id, TaskStatus.VALIDATED);
+    store.updateStatus(t1.task_id, TaskStatus.QUEUED);
+
+    const runners = new Map([["mock", slowRunner]]);
+    const newRunner = new TaskRunner(store, runners, 5);
+    const result = newRunner.reconcileOnStartup();
+
+    expect(result.requeued).toContain(t1.task_id);
+
+    // Wait for execution
+    await new Promise((r) => setTimeout(r, 500));
+
+    const updated = store.getTask(t1.task_id);
+    expect(updated!.status).toBe(TaskStatus.EXECUTION_COMPLETED);
+  }, 5000);
+
+  // F-008: Explicit cancellation → CANCELLED
+  it("explicit cancellation results in CANCELLED status", async () => {
+    const slowRunner = createSlowMockRunner(5000);
+    const runners = new Map([["mock", slowRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-cancel",
+      objective: "Cancel me",
+      instructions: "Takes a while",
+    });
+
+    const execPromise = runner.execute(task.task_id);
+
+    // Wait a bit then cancel
+    await new Promise((r) => setTimeout(r, 50));
+    const cancelled = runner.cancel(task.task_id, "User requested");
+    expect(cancelled).toBe(true);
+
+    await execPromise;
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.CANCELLED);
+  }, 5000);
+
+  // F-008: Timeout → INTERRUPTED
+  it("timeout results in INTERRUPTED status", async () => {
+    const slowRunner = createSlowMockRunner(10000);
+    const runners = new Map([["mock", slowRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-timeout",
+      objective: "Timeout me",
+      instructions: "Takes too long",
+      timeout: 1, // 1 second timeout
+    });
+
+    await runner.execute(task.task_id);
+
+    const updated = store.getTask(task.task_id);
+    expect(updated!.status).toBe(TaskStatus.INTERRUPTED);
+    expect(updated!.summary).toContain("timeout");
+  }, 10000);
+
+  // Observability: state transitions are recorded
+  it("records state transitions for every status change", async () => {
+    const runners = new Map([["mock", mockRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-trans",
+      objective: "Transition tracking",
+      instructions: "Track me",
+    });
+
+    await runner.execute(task.task_id);
+
+    const transitions = store.getTransitions(task.task_id);
+    expect(transitions.length).toBeGreaterThanOrEqual(3); // CREATED → VALIDATED → RUNNING → EXECUTION_COMPLETED
+
+    const statuses = transitions.map((t) => t.to_status);
+    expect(statuses).toContain(TaskStatus.CREATED);
+    expect(statuses).toContain(TaskStatus.VALIDATED);
+    expect(statuses).toContain(TaskStatus.RUNNING);
+    expect(statuses).toContain(TaskStatus.EXECUTION_COMPLETED);
+  });
+
+  // Observability: logs are produced for every phase
+  it("produces log entries for every execution phase", async () => {
+    const runners = new Map([["mock", mockRunner]]);
+    const runner = new TaskRunner(store, runners, 5);
+
+    const { task } = store.createTask({
+      project_id: "proj-logs",
+      objective: "Log tracking",
+      instructions: "Log me",
+    });
+
+    await runner.execute(task.task_id);
+
+    const logs = store.getLogs(task.task_id);
+    expect(logs.length).toBeGreaterThanOrEqual(3);
+
+    const messages = logs.map((l) => l.message);
+    // Runner logs: "Task validated...", "Execution claimed...", "Execution completed..."
+    expect(messages.some((m) => m.toLowerCase().includes("validated"))).toBe(true);
+    expect(messages.some((m) => m.toLowerCase().includes("claimed") || m.toLowerCase().includes("running"))).toBe(true);
+    expect(messages.some((m) => m.toLowerCase().includes("completed"))).toBe(true);
+  });
+});

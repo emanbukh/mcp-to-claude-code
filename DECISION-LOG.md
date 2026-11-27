@@ -32,3 +32,46 @@ MCP SDK v1.32.x requires session-based initialization (protocol 2025-11-25).
 Each client creates a new McpServer + StreamableHTTPServerTransport pair with a generated session ID.
 Subsequent requests include Mcp-Session-Id header and are routed to the correct transport.
 Session cleanup occurs on transport close or server shutdown.
+
+## DECISION-011: Canonical Path Validation (realpath-based) [P1-R2 / F-001]
+`path.resolve()` does not resolve symlinks, so a symlink inside the allowed directory could bypass the boundary check.
+Replaced with `canonicalize()` that calls `fs.realpathSync()` for existing paths.
+For non-existent paths (pre-write validation), walks up to nearest existing ancestor via recursion, resolves it with `realpathSync`, then reattaches the remaining relative segments.
+Both the input path and all allowed directory roots are canonicalized before comparison.
+Rationale: defense-in-depth against symlink escape attacks even when inputs are user-controlled.
+
+## DECISION-012: Project-Scoped Idempotency with Conflict Detection [P1-R2 / F-002]
+Idempotency keys are scoped to `(idempotency_key, project_id)` with a UNIQUE index.
+The same key across different projects creates independent tasks (by design).
+If a key is reused within a project with a different objective, an error is thrown (payload conflict detection) rather than silently returning the existing task, which could mask logic errors in the caller.
+
+## DECISION-013: FIFO Queue Dispatcher with drainQueue [P1-R2 / F-003]
+Chosen over a background poller to avoid a persistent timer when the queue is empty.
+`drainQueue()` is event-driven: called in the `finally` block of every task completion.
+FIFO order enforced by `ORDER BY created_at ASC` in `getQueuedTasks()`.
+Alternative (background sweeper every N ms) was rejected as unnecessary complexity for the current concurrency model.
+
+## DECISION-014: Artifact Registration Model (allowlist-based access) [P1-R2 / F-004]
+Chosen over path-based access control for the `claude_files` tool.
+Only files explicitly registered in the `artifacts` table for a given `project_id` are readable.
+This is an allowlist model: access is denied by default and must be granted by the runner that produced the artifact.
+Alternative (allow any file under `runtime/artifacts/`) was rejected because it would allow guessing filenames of artifacts from other projects or previous runs.
+
+## DECISION-015: State Transition Audit Table [P1-R2 / Observability]
+Added `state_transitions` table to record every status change with `from_status`, `to_status`, `reason`, and `timestamp`.
+Preferred over embedding transition history in the `tasks` row (which would require JSON serialization and lose ordering guarantees).
+The table is append-only and indexed by `task_id`.
+Useful for post-mortem analysis of stuck tasks and regression testing of lifecycle transitions.
+
+## DECISION-016: Timeout → INTERRUPTED Distinction [P1-R2 / F-008]
+Timeout and user cancellation previously both produced `CANCELLED`.
+Added `INTERRUPTED` to `TaskStatus` for timeout cases.
+Rationale: an interrupted task may be retriable (the execution environment went away), while a cancelled task reflects explicit user intent.
+The distinction is preserved in the state transition audit trail and in task result fields (`summary` contains cause description).
+
+## DECISION-017: Origin Validation for DNS Rebinding Protection [P1-R2 / F-007]
+Applied as Express middleware on `/mcp` before all MCP handlers.
+`isAllowedOrigin()` uses `new URL(origin).hostname` for robust parsing; falls back to `false` on parse error.
+Allowed: `undefined` (non-browser request, same-origin curl, CLI tools), `localhost`, `127.0.0.1`, `::1`, `[::1]`.
+Rejected: any external hostname, IP, or malformed string.
+Alternative (IP-based binding only) is insufficient because DNS rebinding can make a browser resolve an attacker domain to 127.0.0.1 — the Origin header check blocks this at the application layer.

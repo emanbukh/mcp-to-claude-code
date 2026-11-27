@@ -8,7 +8,7 @@ export function initDatabase(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS tasks (
       task_id                   TEXT PRIMARY KEY,
       trace_id                  TEXT NOT NULL,
-      idempotency_key           TEXT UNIQUE,
+      idempotency_key           TEXT,
       project_id                TEXT NOT NULL,
       mission_id                TEXT,
       parent_task_id            TEXT,
@@ -46,7 +46,7 @@ export function initDatabase(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_tasks_project     ON tasks (project_id);
     CREATE INDEX IF NOT EXISTS idx_tasks_status      ON tasks (status);
-    CREATE INDEX IF NOT EXISTS idx_tasks_idempotency ON tasks (idempotency_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_idempotency ON tasks (idempotency_key, project_id);
 
     CREATE TABLE IF NOT EXISTS task_logs (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,5 +57,37 @@ export function initDatabase(db: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_logs_task ON task_logs (task_id);
+
+    CREATE TABLE IF NOT EXISTS state_transitions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id     TEXT NOT NULL REFERENCES tasks (task_id),
+      from_status TEXT,
+      to_status   TEXT NOT NULL,
+      reason      TEXT,
+      timestamp   TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_transitions_task ON state_transitions (task_id);
+
+    CREATE TABLE IF NOT EXISTS artifacts (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id       TEXT NOT NULL REFERENCES tasks (task_id),
+      project_id    TEXT NOT NULL,
+      filename      TEXT NOT NULL,
+      path          TEXT NOT NULL,
+      sha256        TEXT NOT NULL,
+      size_bytes    INTEGER NOT NULL,
+      content_type  TEXT NOT NULL DEFAULT 'application/octet-stream',
+      registered_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_artifacts_task    ON artifacts (task_id);
+    CREATE INDEX IF NOT EXISTS idx_artifacts_project ON artifacts (project_id);
   `);
+
+  // Add risk_classification column if missing (migration-safe)
+  const cols = db.pragma("table_info(tasks)") as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === "risk_classification")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN risk_classification TEXT NOT NULL DEFAULT 'low'");
+  }
 }

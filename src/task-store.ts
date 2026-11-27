@@ -17,6 +17,7 @@ export interface CreateTaskInput {
   timeout?: number;
   retry_limit?: number;
   budget_usd?: number;
+  risk_classification?: string;
 }
 
 export interface TaskRow {
@@ -37,6 +38,7 @@ export interface TaskRow {
   retry_limit: number;
   retry_count: number;
   budget_usd: number | null;
+  risk_classification: string;
   status: string;
   executor: string | null;
   summary: string | null;
@@ -66,6 +68,32 @@ export interface LogEntry {
   timestamp: string;
 }
 
+export interface ArtifactRow {
+  id: number;
+  task_id: string;
+  project_id: string;
+  filename: string;
+  path: string;
+  sha256: string;
+  size_bytes: number;
+  content_type: string;
+  registered_at: string;
+}
+
+export interface StateTransitionRow {
+  id: number;
+  task_id: string;
+  from_status: string | null;
+  to_status: string;
+  reason: string | null;
+  timestamp: string;
+}
+
+export interface CreateTaskResult {
+  task: TaskRow;
+  created: boolean;
+}
+
 const TERMINAL_STATUSES: Set<string> = new Set([
   TaskStatus.ACCEPTED,
   TaskStatus.FAILED,
@@ -81,13 +109,23 @@ export class TaskStore {
     this.db = db;
   }
 
-  createTask(input: CreateTaskInput): TaskRow {
-    // Check idempotency key first
+  createTask(input: CreateTaskInput): CreateTaskResult {
+    // Check idempotency key — project-scoped
     if (input.idempotency_key) {
       const existing = this.db
-        .prepare<[string], TaskRow>("SELECT * FROM tasks WHERE idempotency_key = ?")
-        .get(input.idempotency_key);
-      if (existing) return existing;
+        .prepare<[string, string], TaskRow>(
+          "SELECT * FROM tasks WHERE idempotency_key = ? AND project_id = ?"
+        )
+        .get(input.idempotency_key, input.project_id);
+      if (existing) {
+        // Payload conflict detection: if idempotency key exists but objective differs
+        if (existing.objective !== input.objective) {
+          throw new Error(
+            `Idempotency key "${input.idempotency_key}" already exists for project "${input.project_id}" with a different objective`
+          );
+        }
+        return { task: existing, created: false };
+      }
     }
 
     const now = new Date().toISOString();
@@ -116,6 +154,7 @@ export class TaskStore {
       retry_limit: input.retry_limit ?? 0,
       retry_count: 0,
       budget_usd: input.budget_usd ?? null,
+      risk_classification: input.risk_classification ?? "low",
       status: TaskStatus.CREATED,
       created_at: now,
       updated_at: now,
@@ -127,17 +166,22 @@ export class TaskStore {
           task_id, trace_id, idempotency_key, project_id, mission_id, parent_task_id,
           objective, instructions, source_references, constraints, acceptance_criteria,
           required_deliverables, execution_mode, timeout, retry_limit, retry_count,
-          budget_usd, status, created_at, updated_at
+          budget_usd, risk_classification, status, created_at, updated_at
         ) VALUES (
           @task_id, @trace_id, @idempotency_key, @project_id, @mission_id, @parent_task_id,
           @objective, @instructions, @source_references, @constraints, @acceptance_criteria,
           @required_deliverables, @execution_mode, @timeout, @retry_limit, @retry_count,
-          @budget_usd, @status, @created_at, @updated_at
+          @budget_usd, @risk_classification, @status, @created_at, @updated_at
         )`
       )
       .run(row);
 
-    return this.getTask(task_id) as TaskRow;
+    const task = this.getTask(task_id) as TaskRow;
+
+    // Record initial state transition
+    this.recordTransition(task_id, null, TaskStatus.CREATED, "Task created");
+
+    return { task, created: true };
   }
 
   getTask(taskId: string): TaskRow | undefined {
@@ -156,6 +200,10 @@ export class TaskStore {
 
   updateStatus(taskId: string, status: TaskStatus, extra?: Partial<TaskRow>): void {
     const now = new Date().toISOString();
+
+    // Get current status for transition recording
+    const current = this.getTask(taskId);
+    const fromStatus = current?.status ?? null;
 
     const setClauses: string[] = ["status = @status", "updated_at = @updated_at"];
     const params: Record<string, unknown> = {
@@ -201,9 +249,15 @@ export class TaskStore {
     this.db
       .prepare(`UPDATE tasks SET ${setClauses.join(", ")} WHERE task_id = @task_id`)
       .run(params);
+
+    // Record state transition
+    this.recordTransition(taskId, fromStatus, status);
   }
 
   cancelTask(taskId: string, reason?: string): void {
+    const current = this.getTask(taskId);
+    const fromStatus = current?.status ?? null;
+
     const now = new Date().toISOString();
     this.db
       .prepare(
@@ -217,6 +271,9 @@ export class TaskStore {
         reason: reason ?? null,
         task_id: taskId,
       });
+
+    // Record state transition
+    this.recordTransition(taskId, fromStatus, TaskStatus.CANCELLED, reason ?? undefined);
   }
 
   appendLog(taskId: string, level: string, message: string): void {
@@ -253,5 +310,100 @@ export class TaskStore {
            AND CAST((julianday('now') - julianday(started_at)) * 86400 AS INTEGER) > timeout`
       )
       .all();
+  }
+
+  getQueuedTasks(): TaskRow[] {
+    return this.db
+      .prepare<[], TaskRow>(
+        `SELECT * FROM tasks WHERE status = '${TaskStatus.QUEUED}' ORDER BY created_at ASC`
+      )
+      .all();
+  }
+
+  getRunningTasks(): TaskRow[] {
+    return this.db
+      .prepare<[], TaskRow>(
+        `SELECT * FROM tasks WHERE status = '${TaskStatus.RUNNING}'`
+      )
+      .all();
+  }
+
+  recordTransition(
+    taskId: string,
+    fromStatus: string | null,
+    toStatus: string,
+    reason?: string
+  ): void {
+    const timestamp = new Date().toISOString();
+    this.db
+      .prepare(
+        "INSERT INTO state_transitions (task_id, from_status, to_status, reason, timestamp) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run(taskId, fromStatus, toStatus, reason ?? null, timestamp);
+  }
+
+  getTransitions(taskId: string): StateTransitionRow[] {
+    return this.db
+      .prepare<[string], StateTransitionRow>(
+        "SELECT * FROM state_transitions WHERE task_id = ? ORDER BY id ASC"
+      )
+      .all(taskId);
+  }
+
+  // Artifact methods
+  registerArtifact(artifact: {
+    task_id: string;
+    project_id: string;
+    filename: string;
+    path: string;
+    sha256: string;
+    size_bytes: number;
+    content_type?: string;
+  }): ArtifactRow {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO artifacts (task_id, project_id, filename, path, sha256, size_bytes, content_type, registered_at)
+         VALUES (@task_id, @project_id, @filename, @path, @sha256, @size_bytes, @content_type, @registered_at)`
+      )
+      .run({
+        task_id: artifact.task_id,
+        project_id: artifact.project_id,
+        filename: artifact.filename,
+        path: artifact.path,
+        sha256: artifact.sha256,
+        size_bytes: artifact.size_bytes,
+        content_type: artifact.content_type ?? "application/octet-stream",
+        registered_at: now,
+      });
+
+    return this.db
+      .prepare<[string, string, string], ArtifactRow>(
+        "SELECT * FROM artifacts WHERE task_id = ? AND project_id = ? AND filename = ? ORDER BY id DESC LIMIT 1"
+      )
+      .get(artifact.task_id, artifact.project_id, artifact.filename) as ArtifactRow;
+  }
+
+  getArtifacts(projectId: string, taskId?: string): ArtifactRow[] {
+    if (taskId) {
+      return this.db
+        .prepare<[string, string], ArtifactRow>(
+          "SELECT * FROM artifacts WHERE project_id = ? AND task_id = ? ORDER BY registered_at ASC"
+        )
+        .all(projectId, taskId);
+    }
+    return this.db
+      .prepare<[string], ArtifactRow>(
+        "SELECT * FROM artifacts WHERE project_id = ? ORDER BY registered_at ASC"
+      )
+      .all(projectId);
+  }
+
+  getArtifactByPath(projectId: string, artifactPath: string): ArtifactRow | undefined {
+    return this.db
+      .prepare<[string, string], ArtifactRow>(
+        "SELECT * FROM artifacts WHERE project_id = ? AND path = ? LIMIT 1"
+      )
+      .get(projectId, artifactPath);
   }
 }

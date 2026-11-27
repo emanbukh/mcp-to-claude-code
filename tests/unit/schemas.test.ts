@@ -3,6 +3,7 @@ import {
   TaskRequestSchema,
   TaskResponseSchema,
   HealthResponseSchema,
+  RunnerResultSchema,
   TaskStatus,
 } from "../../src/schemas.js";
 
@@ -53,6 +54,68 @@ describe("TaskResponseSchema", () => {
       trace_id: "trace-abc",
       status: "INVALID_STATUS",
       created_at: new Date().toISOString(),
+    });
+    expect(result.success).toBe(false);
+  });
+});
+
+describe("TaskRequestSchema — new fields (F-005)", () => {
+  it("accepts risk_classification enum values", () => {
+    for (const risk of ["low", "medium", "high", "critical"]) {
+      const result = TaskRequestSchema.safeParse({
+        project_id: "my-project",
+        objective: "Do something",
+        instructions: "Steps",
+        risk_classification: risk,
+      });
+      expect(result.success).toBe(true);
+    }
+  });
+
+  it("defaults risk_classification to low", () => {
+    const result = TaskRequestSchema.parse({
+      project_id: "my-project",
+      objective: "Do something",
+      instructions: "Steps",
+    });
+    expect(result.risk_classification).toBe("low");
+  });
+
+  it("defaults protocol_version to 1.0", () => {
+    const result = TaskRequestSchema.parse({
+      project_id: "my-project",
+      objective: "Do something",
+      instructions: "Steps",
+    });
+    expect(result.protocol_version).toBe("1.0");
+  });
+
+  it("rejects invalid risk_classification", () => {
+    const result = TaskRequestSchema.safeParse({
+      project_id: "my-project",
+      objective: "Do something",
+      instructions: "Steps",
+      risk_classification: "extreme",
+    });
+    expect(result.success).toBe(false);
+  });
+});
+
+describe("RunnerResultSchema", () => {
+  it("validates a successful runner result", () => {
+    const result = RunnerResultSchema.safeParse({
+      success: true,
+      summary: "Done",
+      result: { mock: true },
+      artifacts: ["file.txt"],
+      usage: { input_tokens: 100, output_tokens: 50, cost_usd: 0.01 },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects result missing success field", () => {
+    const result = RunnerResultSchema.safeParse({
+      summary: "Done",
     });
     expect(result.success).toBe(false);
   });

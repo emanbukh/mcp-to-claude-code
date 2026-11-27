@@ -1,0 +1,189 @@
+{
+  "phase": "P1-R2",
+  "generated_at": "2026-11-27T17:07:53Z",
+  "findings": [
+    {
+      "finding_id": "F-001",
+      "severity": "HIGH",
+      "root_cause": "validatePath() used path.resolve/normalize only; symlinks inside the allowed directory could point outside it, bypassing the boundary check",
+      "correction": "Added canonicalize() using fs.realpathSync for existing paths; walks to nearest existing ancestor for new paths; both input and allowed dirs are canonicalized before comparison",
+      "files_modified": [
+        "src/security.ts"
+      ],
+      "regression_tests": [
+        "validatePath > rejects symlink pointing outside allowed directory",
+        "validatePath > rejects path under a symlinked parent that escapes",
+        "validatePath > allows paths within allowed directory",
+        "validatePath > rejects path traversal (../../etc/passwd)",
+        "validatePath > rejects URL-encoded traversal (%2e%2e)",
+        "validatePath > rejects paths outside allowed directories"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "F-002",
+      "severity": "MEDIUM",
+      "root_cause": "claude_task tool called TaskRunner.execute() unconditionally, re-executing tasks when idempotency key returned created=false",
+      "correction": "Tool handler now checks the created flag from createTask(); when created===false, returns existing task immediately without calling execute(). Added project-scoped conflict detection when idempotency key exists with different objective.",
+      "files_modified": [
+        "src/tools/claude-task.tool.ts",
+        "src/task-store.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > does not execute runner on duplicate task submission",
+        "TaskStore > prevents duplicate with same idempotency_key and same objective",
+        "TaskStore > detects payload conflict on idempotency key reuse with different objective",
+        "TaskStore > project-scoped idempotency: same key different projects = different tasks",
+        "Integration: MCP Server > idempotent task creation returns same task_id"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "F-003",
+      "severity": "HIGH",
+      "root_cause": "No drain mechanism: tasks queued when maxConcurrent was reached were never dispatched after a slot freed up",
+      "correction": "Added drainQueue() to TaskRunner, called in _runTask finally block after each completion; queries QUEUED tasks ordered by created_at ASC (FIFO) and dispatches up to concurrency limit; also called at end of reconcileOnStartup()",
+      "files_modified": [
+        "src/task-runner.ts",
+        "src/task-store.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > drains queue: 5 tasks with maxConcurrent=1 all complete",
+        "TaskRunner > dispatches queued tasks in FIFO order"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No persistent queue durability across node process crashes (queued tasks are reconciled on restart but in-flight aborts are not)"
+      ]
+    },
+    {
+      "finding_id": "F-004",
+      "severity": "HIGH",
+      "root_cause": "claude_files tool allowed reading any file in runtime/ without verifying it was a registered artifact; callers could read task database or logs by guessing filenames",
+      "correction": "Read mode now queries getArtifactByPath() when project_id is provided; unregistered paths are denied. Access scoped to runtime/artifacts/ only via validatePath(). Dangerous extensions (.db, .key, .pem, .env*) blocked regardless.",
+      "files_modified": [
+        "src/tools/claude-files.tool.ts",
+        "src/task-store.ts",
+        "src/db.ts"
+      ],
+      "regression_tests": [
+        "Artifact access boundaries (F-004) > registers an artifact and retrieves it",
+        "Artifact access boundaries (F-004) > cross-project isolation: project A cannot see project B artifacts",
+        "Artifact access boundaries (F-004) > getArtifactByPath returns undefined for unregistered paths",
+        "Artifact access boundaries (F-004) > blocked file extensions are identified correctly"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Artifact registration is per-task but cleanup is not automated — orphaned artifacts persist until manual removal",
+        "Without project_id, the tool falls back to directory listing (no artifact allowlist enforced)"
+      ]
+    },
+    {
+      "finding_id": "F-005",
+      "severity": "MEDIUM",
+      "root_cause": "TaskRequestSchema missing protocol-specified fields: source_references, constraints, acceptance_criteria, required_deliverables, retry_limit, budget_usd, risk_classification, protocol_version",
+      "correction": "Added all missing fields to TaskRequestSchema with Zod validators and defaults; budget_usd validated 0-100 USD; risk_classification enum low/medium/high/critical; protocol_version defaults to 1.0; all fields persisted in SQLite",
+      "files_modified": [
+        "src/schemas.ts",
+        "src/task-store.ts",
+        "src/db.ts"
+      ],
+      "regression_tests": [
+        "TaskRequestSchema — new fields (F-005) > accepts risk_classification enum values",
+        "TaskRequestSchema — new fields (F-005) > defaults risk_classification to low",
+        "TaskRequestSchema — new fields (F-005) > defaults protocol_version to 1.0",
+        "TaskRequestSchema — new fields (F-005) > rejects invalid risk_classification",
+        "RunnerResultSchema > validates a successful runner result",
+        "RunnerResultSchema > rejects result missing success field",
+        "HealthResponseSchema > accepts valid health response"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "budget_usd is validated and stored but not enforced at runtime — no live provider to enforce against in mock mode"
+      ]
+    },
+    {
+      "finding_id": "F-006",
+      "severity": "HIGH",
+      "root_cause": "On server restart, RUNNING tasks were permanently stuck and QUEUED tasks were never re-dispatched",
+      "correction": "Added reconcileOnStartup() to TaskRunner; called in main() after DB init; marks RUNNING tasks INTERRUPTED and re-dispatches QUEUED tasks via drainQueue()",
+      "files_modified": [
+        "src/task-runner.ts",
+        "src/index.ts",
+        "src/task-store.ts",
+        "src/schemas.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > reconcileOnStartup marks RUNNING tasks as INTERRUPTED",
+        "TaskRunner > reconcileOnStartup re-dispatches QUEUED tasks"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No live runner connectivity — INTERRUPTED tasks are not automatically retried",
+        "QUEUED tasks re-dispatched to mock runner only; live runners deferred to P2"
+      ]
+    },
+    {
+      "finding_id": "F-007",
+      "severity": "HIGH",
+      "root_cause": "/mcp endpoint lacked origin validation, body size limit, and proper session management; susceptible to DNS rebinding attacks",
+      "correction": "Added isAllowedOrigin() accepting localhost/127.0.0.1/[::1]/undefined; applied as Express middleware on /mcp before all handlers; express.json({ limit: '1mb' }); GET /mcp returns 405; session-per-client transport with Map routing; DELETE /mcp for session teardown",
+      "files_modified": [
+        "src/security.ts",
+        "src/index.ts"
+      ],
+      "regression_tests": [
+        "HTTP transport hardening (F-007) > origin validation > allows requests with no origin header",
+        "HTTP transport hardening (F-007) > origin validation > allows localhost origins",
+        "HTTP transport hardening (F-007) > origin validation > allows 127.0.0.1 origins",
+        "HTTP transport hardening (F-007) > origin validation > allows ::1 (IPv6 localhost)",
+        "HTTP transport hardening (F-007) > origin validation > rejects external origins",
+        "HTTP transport hardening (F-007) > origin validation > rejects malformed origins"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No MCP-level authentication (bearer token or OAuth) — localhost binding is the sole transport-layer protection",
+        "No rate limiting on /mcp endpoint",
+        "Session TTL not implemented — sessions persist until client disconnects or server restarts"
+      ]
+    },
+    {
+      "finding_id": "F-008",
+      "severity": "MEDIUM",
+      "root_cause": "Both user cancellation and execution timeout produced CANCELLED status, making them indistinguishable in audit logs and status responses",
+      "correction": "Added INTERRUPTED to TaskStatus enum; TaskRunner._runTask() tracks timedOut boolean; timeout path sets INTERRUPTED, user-cancel path sets CANCELLED; both write distinct log entries",
+      "files_modified": [
+        "src/schemas.ts",
+        "src/task-runner.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > explicit cancellation results in CANCELLED status",
+        "TaskRunner > timeout results in INTERRUPTED status"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "OBSERVABILITY",
+      "severity": "LOW",
+      "root_cause": "No structured state transition history; log entries sparse and inconsistent across execution paths",
+      "correction": "Added state_transitions table recording every status change with from/to/reason/timestamp; added structured log entries at every execution phase (validated, claimed, queued, completed, failed, cancelled, interrupted)",
+      "files_modified": [
+        "src/db.ts",
+        "src/task-store.ts",
+        "src/task-runner.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > records state transitions for every status change",
+        "TaskRunner > produces log entries for every execution phase"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "No API endpoint to query state_transitions directly — accessible via TaskStore.getTransitions() internally only",
+        "No log aggregation or export — logs are per-task in SQLite"
+      ]
+    }
+  ]
+}

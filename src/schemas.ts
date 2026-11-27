@@ -33,6 +33,8 @@ export const TaskRequestSchema = z.object({
   timeout: z.number().int().min(1).max(3600).default(300),
   retry_limit: z.number().int().min(0).max(5).default(0),
   budget_usd: z.number().min(0).max(100).optional(),
+  risk_classification: z.enum(["low", "medium", "high", "critical"]).default("low"),
+  protocol_version: z.string().default("1.0"),
 });
 
 export type TaskRequest = z.infer<typeof TaskRequestSchema>;
@@ -107,3 +109,22 @@ export const HealthResponseSchema = z.object({
 });
 
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+export const RunnerResultSchema = z.object({
+  success: z.boolean(),
+  summary: z.string(),
+  result: z.unknown().optional(),
+  artifacts: z.array(z.string()).optional(),
+  errors: z.array(z.string()).optional(),
+  warnings: z.array(z.string()).optional(),
+  usage: z
+    .object({
+      input_tokens: z.number().optional(),
+      output_tokens: z.number().optional(),
+      cache_creation_tokens: z.number().optional(),
+      cache_read_tokens: z.number().optional(),
+      cost_usd: z.number().optional(),
+      duration_ms: z.number().optional(),
+    })
+    .optional(),
+});

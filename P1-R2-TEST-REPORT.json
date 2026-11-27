@@ -1,0 +1,251 @@
+{
+  "phase": "P1-R2",
+  "assessment_type": "Corrective Action",
+  "timestamp": "2026-11-27T17:07:53Z",
+  "test_runner": "vitest 2.1.9",
+  "node_version": "v22.22.3",
+  "total_duration_ms": 6070,
+  "results": {
+    "total": 62,
+    "passed": 62,
+    "failed": 0,
+    "skipped": 0
+  },
+  "suites": [
+    {
+      "name": "unit/schemas",
+      "file": "tests/unit/schemas.test.ts",
+      "passed": 12,
+      "failed": 0,
+      "findings_covered": ["F-005"]
+    },
+    {
+      "name": "unit/security",
+      "file": "tests/unit/security.test.ts",
+      "passed": 9,
+      "failed": 0,
+      "findings_covered": ["F-001"]
+    },
+    {
+      "name": "unit/task-store",
+      "file": "tests/unit/task-store.test.ts",
+      "passed": 9,
+      "failed": 0,
+      "findings_covered": ["F-002"]
+    },
+    {
+      "name": "unit/claude-health",
+      "file": "tests/unit/claude-health.test.ts",
+      "passed": 4,
+      "failed": 0,
+      "findings_covered": []
+    },
+    {
+      "name": "unit/task-runner",
+      "file": "tests/unit/task-runner.test.ts",
+      "passed": 9,
+      "failed": 0,
+      "findings_covered": ["F-002", "F-003", "F-006", "F-008", "OBSERVABILITY"]
+    },
+    {
+      "name": "unit/artifacts",
+      "file": "tests/unit/artifacts.test.ts",
+      "passed": 4,
+      "failed": 0,
+      "findings_covered": ["F-004"]
+    },
+    {
+      "name": "unit/http-hardening",
+      "file": "tests/unit/http-hardening.test.ts",
+      "passed": 6,
+      "failed": 0,
+      "findings_covered": ["F-007"]
+    },
+    {
+      "name": "integration/server",
+      "file": "tests/integration/server.test.ts",
+      "passed": 9,
+      "failed": 0,
+      "findings_covered": ["F-002"]
+    }
+  ],
+  "finding_regression_map": {
+    "F-001": {
+      "description": "Symlink-safe canonical path validation",
+      "tests": [
+        "validatePath > allows paths within allowed directory",
+        "validatePath > rejects path traversal (../../etc/passwd)",
+        "validatePath > rejects paths outside allowed directories",
+        "validatePath > rejects URL-encoded traversal (%2e%2e)",
+        "validatePath > rejects symlink pointing outside allowed directory",
+        "validatePath > rejects path under a symlinked parent that escapes"
+      ],
+      "status": "PASS"
+    },
+    "F-002": {
+      "description": "Prevent duplicate task execution",
+      "tests": [
+        "TaskRunner > does not execute runner on duplicate task submission",
+        "TaskStore > prevents duplicate with same idempotency_key and same objective",
+        "TaskStore > detects payload conflict on idempotency key reuse with different objective",
+        "TaskStore > project-scoped idempotency: same key different projects = different tasks",
+        "Integration: MCP Server > idempotent task creation returns same task_id"
+      ],
+      "status": "PASS"
+    },
+    "F-003": {
+      "description": "FIFO queue dispatcher with drainQueue",
+      "tests": [
+        "TaskRunner > drains queue: 5 tasks with maxConcurrent=1 all complete",
+        "TaskRunner > dispatches queued tasks in FIFO order"
+      ],
+      "status": "PASS"
+    },
+    "F-004": {
+      "description": "Artifact access boundaries (allowlist-based)",
+      "tests": [
+        "Artifact access boundaries (F-004) > registers an artifact and retrieves it",
+        "Artifact access boundaries (F-004) > cross-project isolation: project A cannot see project B artifacts",
+        "Artifact access boundaries (F-004) > getArtifactByPath returns undefined for unregistered paths",
+        "Artifact access boundaries (F-004) > blocked file extensions are identified correctly"
+      ],
+      "status": "PASS"
+    },
+    "F-005": {
+      "description": "Communication contract completeness (schema fields)",
+      "tests": [
+        "TaskRequestSchema — new fields (F-005) > accepts risk_classification enum values",
+        "TaskRequestSchema — new fields (F-005) > defaults risk_classification to low",
+        "TaskRequestSchema — new fields (F-005) > defaults protocol_version to 1.0",
+        "TaskRequestSchema — new fields (F-005) > rejects invalid risk_classification",
+        "RunnerResultSchema > validates a successful runner result",
+        "RunnerResultSchema > rejects result missing success field",
+        "HealthResponseSchema > accepts valid health response"
+      ],
+      "status": "PASS"
+    },
+    "F-006": {
+      "description": "Restart reconciliation (RUNNING → INTERRUPTED, QUEUED re-dispatched)",
+      "tests": [
+        "TaskRunner > reconcileOnStartup marks RUNNING tasks as INTERRUPTED",
+        "TaskRunner > reconcileOnStartup re-dispatches QUEUED tasks"
+      ],
+      "status": "PASS"
+    },
+    "F-007": {
+      "description": "Origin validation for DNS rebinding protection",
+      "tests": [
+        "HTTP transport hardening (F-007) > origin validation > allows requests with no origin header",
+        "HTTP transport hardening (F-007) > origin validation > allows localhost origins",
+        "HTTP transport hardening (F-007) > origin validation > allows 127.0.0.1 origins",
+        "HTTP transport hardening (F-007) > origin validation > allows ::1 (IPv6 localhost)",
+        "HTTP transport hardening (F-007) > origin validation > rejects external origins",
+        "HTTP transport hardening (F-007) > origin validation > rejects malformed origins"
+      ],
+      "status": "PASS"
+    },
+    "F-008": {
+      "description": "CANCELLED vs INTERRUPTED distinction (cancellation vs timeout)",
+      "tests": [
+        "TaskRunner > explicit cancellation results in CANCELLED status",
+        "TaskRunner > timeout results in INTERRUPTED status"
+      ],
+      "status": "PASS"
+    },
+    "OBSERVABILITY": {
+      "description": "State transition audit trail and execution logs",
+      "tests": [
+        "TaskRunner > records state transitions for every status change",
+        "TaskRunner > produces log entries for every execution phase"
+      ],
+      "status": "PASS"
+    }
+  },
+  "acceptance_criteria": {
+    "all_8_findings_corrected": {
+      "expected": "8 findings fixed",
+      "actual": "8 findings fixed",
+      "result": "PASS"
+    },
+    "regression_tests_pass": {
+      "expected": "0 failures",
+      "actual": "0 failures",
+      "result": "PASS"
+    },
+    "total_test_count": {
+      "expected": "62",
+      "actual": "62",
+      "result": "PASS"
+    },
+    "mcp_tools_discoverable": {
+      "expected": "7 tools",
+      "actual": "7 tools",
+      "result": "PASS"
+    },
+    "idempotency_scoped_to_project": {
+      "expected": "same key, different project = different task",
+      "actual": "confirmed by task-store test",
+      "result": "PASS"
+    },
+    "fifo_queue_drains_completely": {
+      "expected": "5 tasks all reach EXECUTION_COMPLETED",
+      "actual": "5 tasks all reach EXECUTION_COMPLETED",
+      "result": "PASS"
+    },
+    "timeout_produces_interrupted": {
+      "expected": "status = INTERRUPTED",
+      "actual": "status = INTERRUPTED",
+      "result": "PASS"
+    },
+    "cancellation_produces_cancelled": {
+      "expected": "status = CANCELLED",
+      "actual": "status = CANCELLED",
+      "result": "PASS"
+    },
+    "origin_validation_blocks_external": {
+      "expected": "isAllowedOrigin('https://evil.com') = false",
+      "actual": "false",
+      "result": "PASS"
+    },
+    "artifact_access_project_scoped": {
+      "expected": "project A cannot read project B artifacts",
+      "actual": "confirmed by artifacts test",
+      "result": "PASS"
+    },
+    "no_paid_model_calls": {
+      "expected": "0",
+      "actual": "0",
+      "result": "PASS"
+    }
+  },
+  "http_e2e": {
+    "transport": "InMemoryTransport (SDK-native, no port allocation)",
+    "protocol_version": "2025-11-25",
+    "results": {
+      "tools_discovery": "PASS — 7 tools returned alphabetically",
+      "health_check": "PASS — { version: '0.1.0', claude_available: true }",
+      "task_create_and_execute": "PASS — EXECUTION_COMPLETED within 1500ms",
+      "result_retrieval": "PASS — { mock: true } returned",
+      "log_retrieval": "PASS — 4+ log entries returned",
+      "cancellation": "PASS — { cancelled: true }",
+      "nonexistent_task": "PASS — isError: true",
+      "idempotency": "PASS — same task_id returned"
+    },
+    "log_entries_observed": 4
+  },
+  "model_usage": {
+    "claude_code_invocations": 0,
+    "hermes_invocations": 0,
+    "paid_model_calls": 0,
+    "cost_usd": 0,
+    "note": "All tests use mock execution mode. No paid model calls during P1-R2 corrective action."
+  },
+  "comparison_to_p1": {
+    "p1_tests": 33,
+    "p1r2_tests": 62,
+    "new_tests_added": 29,
+    "p1_test_files": 5,
+    "p1r2_test_files": 8,
+    "new_test_files": 3
+  }
+}

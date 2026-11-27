@@ -3,35 +3,116 @@ import { z } from "zod";
 import path from "node:path";
 import fs from "node:fs";
 import { Config } from "../config.js";
+import { TaskStore } from "../task-store.js";
 import { validatePath } from "../security.js";
+import { redactSecrets } from "../security.js";
 
 const MAX_FILE_SIZE = 1024 * 1024; // 1 MB
 
-export function registerFilesTool(server: McpServer, config: Config): void {
+/** File extensions that are always blocked from reading */
+const BLOCKED_EXTENSIONS = new Set([
+  ".db", ".db-wal", ".db-shm", ".key", ".pem",
+]);
+
+/** File prefixes/patterns that are always blocked */
+function isBlockedFilename(filename: string): boolean {
+  const lower = filename.toLowerCase();
+  if (lower.startsWith(".env")) return true;
+  for (const ext of BLOCKED_EXTENSIONS) {
+    if (lower.endsWith(ext)) return true;
+  }
+  return false;
+}
+
+export function registerFilesTool(server: McpServer, config: Config, store?: TaskStore): void {
+  const artifactsDir = path.join(config.runtimeDir, "artifacts");
+
   server.tool(
     "claude_files",
-    "List or read files in the runtime directory. Use read=true to get file contents (max 1 MB).",
+    "List or read registered artifact files. Use mode='list' to see artifacts, mode='read' to get file contents (max 1 MB).",
     {
+      mode: z
+        .enum(["list", "read"])
+        .default("list")
+        .describe("'list' to list registered artifacts, 'read' to read file contents"),
+      project_id: z
+        .string()
+        .optional()
+        .describe("Project ID to scope artifact listing"),
+      task_id: z.string().optional().describe("Optional task ID to filter artifacts"),
       path: z
         .string()
         .optional()
         .describe(
-          "Relative or absolute path within the runtime directory. Omit to list the runtime root."
+          "Relative path within runtime/artifacts/ directory (required for read mode)"
         ),
+      // Keep legacy 'read' param for backward compat but prefer mode
       read: z
         .boolean()
         .default(false)
-        .describe("If true, read and return file contents. If false (default), list directory entries."),
+        .describe("Deprecated: use mode='read' instead. If true, read file contents."),
     },
     async (params) => {
       try {
-        const basePath = params.path
-          ? path.join(config.runtimeDir, params.path)
-          : config.runtimeDir;
+        const isReadMode = params.mode === "read" || params.read;
 
-        const resolvedPath = validatePath(basePath, [config.runtimeDir]);
+        if (isReadMode) {
+          if (!params.path) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify({ error: "path is required for read mode" }, null, 2),
+                },
+              ],
+              isError: true,
+            };
+          }
 
-        if (params.read) {
+          const filename = path.basename(params.path);
+
+          // Block dangerous file types
+          if (isBlockedFilename(filename)) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: JSON.stringify(
+                    { error: `Access denied: file type is blocked: ${filename}` },
+                    null,
+                    2
+                  ),
+                },
+              ],
+              isError: true,
+            };
+          }
+
+          // Files must be in the artifacts subdirectory
+          const basePath = path.join(artifactsDir, params.path);
+          const resolvedPath = validatePath(basePath, [artifactsDir]);
+
+          // Check artifact is registered (if store available)
+          if (store && params.project_id) {
+            const relativePath = path.relative(artifactsDir, resolvedPath);
+            const artifact = store.getArtifactByPath(params.project_id, relativePath);
+            if (!artifact) {
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: JSON.stringify(
+                      { error: `File is not a registered artifact: ${params.path}` },
+                      null,
+                      2
+                    ),
+                  },
+                ],
+                isError: true,
+              };
+            }
+          }
+
           const stat = fs.statSync(resolvedPath);
 
           if (!stat.isFile()) {
@@ -69,15 +150,39 @@ export function registerFilesTool(server: McpServer, config: Config): void {
           }
 
           const contents = fs.readFileSync(resolvedPath, "utf-8");
+          const redacted = redactSecrets(contents);
 
           return {
-            content: [{ type: "text" as const, text: contents }],
+            content: [{ type: "text" as const, text: redacted }],
           };
         } else {
-          const entries = fs.readdirSync(resolvedPath, { withFileTypes: true });
+          // List mode: show registered artifacts
+          if (store && params.project_id) {
+            const artifacts = store.getArtifacts(params.project_id, params.task_id);
+            const response = {
+              project_id: params.project_id,
+              task_id: params.task_id ?? null,
+              artifacts: artifacts.map((a) => ({
+                filename: a.filename,
+                path: a.path,
+                sha256: a.sha256,
+                size_bytes: a.size_bytes,
+                content_type: a.content_type,
+                registered_at: a.registered_at,
+                task_id: a.task_id,
+              })),
+            };
+            return {
+              content: [{ type: "text" as const, text: JSON.stringify(response, null, 2) }],
+            };
+          }
+
+          // Fallback: list artifacts directory if no store/project_id
+          fs.mkdirSync(artifactsDir, { recursive: true });
+          const entries = fs.readdirSync(artifactsDir, { withFileTypes: true });
 
           const response = {
-            path: resolvedPath,
+            path: artifactsDir,
             entries: entries.map((entry) => ({
               name: entry.name,
               type: entry.isFile() ? "file" : entry.isDirectory() ? "directory" : "other",

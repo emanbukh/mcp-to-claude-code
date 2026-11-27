@@ -1,18 +1,25 @@
 import { describe, it, expect } from "vitest";
 import { validatePath, redactSecrets } from "../../src/security.js";
-import { resolve } from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 describe("validatePath", () => {
-  const allowedDirs = ["/tmp/allowed", "/home/user/projects"];
+  // Use a real temp dir to avoid macOS /tmp -> /private/tmp symlink issues
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "sectest-"));
+  const allowedDir = path.join(tmpBase, "allowed");
+  fs.mkdirSync(allowedDir, { recursive: true });
+  fs.mkdirSync(path.join(allowedDir, "subdir"), { recursive: true });
+  const allowedDirs = [allowedDir];
 
   it("allows paths within allowed directory", () => {
-    const result = validatePath("/tmp/allowed/subdir/file.txt", allowedDirs);
-    expect(result).toBe(resolve("/tmp/allowed/subdir/file.txt"));
+    const result = validatePath(path.join(allowedDir, "subdir", "file.txt"), allowedDirs);
+    expect(result).toBe(fs.realpathSync(allowedDir) + "/subdir/file.txt");
   });
 
   it("rejects path traversal (../../etc/passwd)", () => {
     expect(() =>
-      validatePath("/tmp/allowed/../../etc/passwd", allowedDirs)
+      validatePath(path.join(allowedDir, "../../etc/passwd"), allowedDirs)
     ).toThrow();
   });
 
@@ -24,8 +31,35 @@ describe("validatePath", () => {
 
   it("rejects URL-encoded traversal (%2e%2e)", () => {
     expect(() =>
-      validatePath("/tmp/allowed/%2e%2e/etc/passwd", allowedDirs)
+      validatePath(path.join(allowedDir, "%2e%2e/etc/passwd"), allowedDirs)
     ).toThrow();
+  });
+
+  it("rejects symlink pointing outside allowed directory", () => {
+    const symlinkPath = path.join(allowedDir, "escape-link");
+    // Create a symlink pointing to /tmp (outside allowed dir)
+    try { fs.unlinkSync(symlinkPath); } catch { /* ignore */ }
+    fs.symlinkSync("/usr", symlinkPath);
+    try {
+      expect(() =>
+        validatePath(path.join(symlinkPath, "bin"), allowedDirs)
+      ).toThrow();
+    } finally {
+      fs.unlinkSync(symlinkPath);
+    }
+  });
+
+  it("rejects path under a symlinked parent that escapes", () => {
+    const parentLink = path.join(allowedDir, "parent-link");
+    try { fs.unlinkSync(parentLink); } catch { /* ignore */ }
+    fs.symlinkSync("/var", parentLink);
+    try {
+      expect(() =>
+        validatePath(path.join(parentLink, "log/syslog"), allowedDirs)
+      ).toThrow();
+    } finally {
+      fs.unlinkSync(parentLink);
+    }
   });
 });
 

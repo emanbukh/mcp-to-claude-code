@@ -91,7 +91,7 @@ describe("Integration: MCP Server", () => {
 
   it("task cancellation works for non-running tasks", async () => {
     // Create a task directly in the store (not through runner)
-    const task = ctx.store.createTask({
+    const { task } = ctx.store.createTask({
       project_id: "test-proj",
       objective: "Cancel me",
       instructions: "This should be cancelled",
@@ -138,7 +138,7 @@ describe("Integration: MCP Server", () => {
   });
 
   it("SQLite persistence across TaskStore instances", () => {
-    const task = ctx.store.createTask({
+    const { task } = ctx.store.createTask({
       project_id: "persist-proj",
       objective: "Persist me",
       instructions: "Should survive new store",

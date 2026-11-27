@@ -27,12 +27,13 @@ describe("TaskStore", () => {
   });
 
   it("creates a task and retrieves it", () => {
-    const task = store.createTask({
+    const { task, created } = store.createTask({
       project_id: "proj-1",
       objective: "Test objective",
       instructions: "Do the thing",
     });
 
+    expect(created).toBe(true);
     expect(task.task_id).toMatch(/^task-/);
     expect(task.trace_id).toMatch(/^trace-/);
     expect(task.status).toBe(TaskStatus.CREATED);
@@ -46,7 +47,7 @@ describe("TaskStore", () => {
   });
 
   it("updates task status", () => {
-    const task = store.createTask({
+    const { task } = store.createTask({
       project_id: "proj-1",
       objective: "Test objective",
       instructions: "Do the thing",
@@ -60,23 +61,64 @@ describe("TaskStore", () => {
     expect(updated!.started_at).toBeDefined();
   });
 
-  it("prevents duplicate with same idempotency_key", () => {
-    const task1 = store.createTask({
+  it("prevents duplicate with same idempotency_key and same objective", () => {
+    const { task: task1, created: created1 } = store.createTask({
       project_id: "proj-1",
       objective: "Test objective",
       instructions: "Do the thing",
       idempotency_key: "key-abc-123",
     });
 
-    const task2 = store.createTask({
+    const { task: task2, created: created2 } = store.createTask({
       project_id: "proj-1",
-      objective: "Different objective",
-      instructions: "Different instructions",
+      objective: "Test objective",
+      instructions: "Do the thing",
       idempotency_key: "key-abc-123",
     });
 
+    expect(created1).toBe(true);
+    expect(created2).toBe(false);
     expect(task2.task_id).toBe(task1.task_id);
     expect(task2.objective).toBe("Test objective");
+  });
+
+  it("detects payload conflict on idempotency key reuse with different objective", () => {
+    store.createTask({
+      project_id: "proj-1",
+      objective: "Test objective",
+      instructions: "Do the thing",
+      idempotency_key: "key-abc-123",
+    });
+
+    expect(() =>
+      store.createTask({
+        project_id: "proj-1",
+        objective: "Different objective",
+        instructions: "Different instructions",
+        idempotency_key: "key-abc-123",
+      })
+    ).toThrow(/different objective/i);
+  });
+
+  it("project-scoped idempotency: same key different projects = different tasks", () => {
+    const { task: task1 } = store.createTask({
+      project_id: "proj-A",
+      objective: "Same objective",
+      instructions: "Same instructions",
+      idempotency_key: "shared-key",
+    });
+
+    const { task: task2, created } = store.createTask({
+      project_id: "proj-B",
+      objective: "Same objective",
+      instructions: "Same instructions",
+      idempotency_key: "shared-key",
+    });
+
+    expect(created).toBe(true);
+    expect(task1.task_id).not.toBe(task2.task_id);
+    expect(task1.project_id).toBe("proj-A");
+    expect(task2.project_id).toBe("proj-B");
   });
 
   it("lists tasks by project", () => {
@@ -93,7 +135,7 @@ describe("TaskStore", () => {
   });
 
   it("cancels a running task", () => {
-    const task = store.createTask({
+    const { task } = store.createTask({
       project_id: "proj-1",
       objective: "Test objective",
       instructions: "Do the thing",
@@ -109,7 +151,7 @@ describe("TaskStore", () => {
   });
 
   it("appends and retrieves log entries", () => {
-    const task = store.createTask({
+    const { task } = store.createTask({
       project_id: "proj-1",
       objective: "Test objective",
       instructions: "Do the thing",
@@ -133,7 +175,7 @@ describe("TaskStore", () => {
       const db1 = new Database(tmpFile);
       initDatabase(db1);
       const store1 = new TaskStore(db1);
-      const task = store1.createTask({
+      const { task } = store1.createTask({
         project_id: "proj-persist",
         objective: "Persist me",
         instructions: "Should survive restart",

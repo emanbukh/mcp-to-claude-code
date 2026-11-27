@@ -22,5 +22,5 @@ export function registerAllTools(
   registerResultTool(server, store);
   registerCancelTool(server, store, runner);
   registerLogsTool(server, store);
-  registerFilesTool(server, config);
+  registerFilesTool(server, config, store);
 }

@@ -13,6 +13,7 @@ import { TaskStore } from "./task-store.js";
 import { TaskRunner } from "./task-runner.js";
 import { mockRunner } from "./mock-runner.js";
 import { registerAllTools } from "./register-tools.js";
+import { isAllowedOrigin } from "./security.js";
 import type { Config } from "./config.js";
 
 function checkPortAvailable(port: number): Promise<boolean> {
@@ -65,9 +66,33 @@ async function main(): Promise<void> {
   const runners = new Map([["mock", mockRunner]]);
   const taskRunner = new TaskRunner(store, runners, config.maxConcurrent);
 
+  // Reconcile tasks from previous run
+  const reconciled = taskRunner.reconcileOnStartup();
+  if (reconciled.interrupted.length > 0) {
+    console.log(`Reconciled: ${reconciled.interrupted.length} tasks marked INTERRUPTED`);
+  }
+  if (reconciled.requeued.length > 0) {
+    console.log(`Reconciled: ${reconciled.requeued.length} queued tasks re-dispatched`);
+  }
+
   // Create Express app
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: "1mb" }));
+
+  // Origin validation middleware for /mcp
+  app.use("/mcp", (req, res, next) => {
+    const origin = req.headers.origin as string | undefined;
+    if (!isAllowedOrigin(origin)) {
+      res.status(403).json({ error: "Forbidden: non-localhost origin" });
+      return;
+    }
+    next();
+  });
+
+  // GET /mcp → 405 Method Not Allowed
+  app.get("/mcp", (_req, res) => {
+    res.status(405).json({ error: "Method Not Allowed" });
+  });
 
   // POST /mcp handler
   app.post("/mcp", async (req, res) => {
@@ -82,7 +107,13 @@ async function main(): Promise<void> {
         return;
       }
 
-      // New session: create transport + server
+      // If session ID was provided but not found, reject
+      if (sessionId) {
+        res.status(404).json({ error: "Session not found" });
+        return;
+      }
+
+      // New session: create transport + server (only when no session header)
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: () => randomUUID(),
       });
@@ -113,7 +144,11 @@ async function main(): Promise<void> {
   // DELETE /mcp handler — session termination
   app.delete("/mcp", async (req, res) => {
     const sessionId = req.headers["mcp-session-id"] as string | undefined;
-    if (sessionId && transports.has(sessionId)) {
+    if (!sessionId) {
+      res.status(400).json({ error: "Missing Mcp-Session-Id header" });
+      return;
+    }
+    if (transports.has(sessionId)) {
       const transport = transports.get(sessionId)!;
       await transport.close();
       transports.delete(sessionId);

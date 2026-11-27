@@ -1,7 +1,32 @@
-import { resolve, normalize } from "node:path";
+import { resolve, normalize, dirname } from "node:path";
+import fs from "node:fs";
+
+/**
+ * Resolves the canonical (symlink-resolved) path for a given input.
+ * For existing paths, uses realpathSync directly.
+ * For nonexistent paths, walks up to the nearest existing ancestor,
+ * resolves that, then appends the remaining segments.
+ */
+function canonicalize(inputPath: string): string {
+  const resolved = resolve(normalize(inputPath));
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    // Path doesn't exist — walk up to nearest existing ancestor
+    const parent = dirname(resolved);
+    if (parent === resolved) {
+      // Reached filesystem root
+      return resolved;
+    }
+    const canonParent = canonicalize(parent);
+    const tail = resolved.slice(parent.length);
+    return canonParent + tail;
+  }
+}
 
 /**
  * Validates that a path is safe and within one of the allowed directories.
+ * Resolves symlinks to prevent escape via symbolic links.
  * Rejects URL-encoded traversals and paths outside allowed directories.
  */
 export function validatePath(inputPath: string, allowedDirs: string[]): string {
@@ -12,26 +37,44 @@ export function validatePath(inputPath: string, allowedDirs: string[]): string {
     );
   }
 
-  // Resolve and normalize the path
-  const resolved = resolve(normalize(inputPath));
+  // Canonicalize the path (resolves symlinks)
+  const canonical = canonicalize(inputPath);
 
-  // Verify the resolved path is under one of the allowed directories
+  // Verify the canonical path is under one of the allowed directories
   const isAllowed = allowedDirs.some((dir) => {
-    const normalizedDir = resolve(normalize(dir));
-    // Ensure the path starts with the allowed dir followed by a separator or is the dir itself
+    const normalizedDir = canonicalize(dir);
     return (
-      resolved === normalizedDir ||
-      resolved.startsWith(normalizedDir + "/")
+      canonical === normalizedDir ||
+      canonical.startsWith(normalizedDir + "/")
     );
   });
 
   if (!isAllowed) {
     throw new Error(
-      `Path "${resolved}" is not within any allowed directory: ${allowedDirs.join(", ")}`
+      `Path "${canonical}" is not within any allowed directory: ${allowedDirs.join(", ")}`
     );
   }
 
-  return resolved;
+  return canonical;
+}
+
+/**
+ * Checks if an HTTP Origin header value is from localhost.
+ * Returns true for no origin (same-origin/non-browser), localhost, 127.0.0.1, ::1.
+ */
+export function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    const url = new URL(origin);
+    return (
+      url.hostname === "localhost" ||
+      url.hostname === "127.0.0.1" ||
+      url.hostname === "::1" ||
+      url.hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
