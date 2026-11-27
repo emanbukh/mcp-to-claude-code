@@ -160,21 +160,42 @@ describe("Integration: MCP Server", () => {
     expect(parsed.error).toContain("not authorized");
   });
 
-  it("accepts claude and hermes execution modes for task creation", async () => {
-    // Create with claude mode — should be accepted (task created but execution will fail since no real binary in test)
+  it("rejects claude mode when live execution is disabled", async () => {
     const result = await ctx.client.callTool({
       name: "claude_task",
       arguments: {
         project_id: "iucos",
         objective: "mode acceptance test",
-        instructions: "test claude mode accepted",
+        instructions: "test claude mode rejected",
         execution_mode: "claude",
         timeout: 5,
       },
     });
-    const data = JSON.parse((result.content as Array<{type: string; text: string}>)[0].text);
-    expect(data.task_id).toBeTruthy();
-    expect(data.was_created).toBe(true);
+    expect(result.isError).toBe(true);
+    const parsed = parseResult(result) as { error: string };
+    expect(parsed.error).toContain("Live execution is disabled");
+  });
+
+  it("accepts claude mode when live execution is enabled", async () => {
+    // Create a separate context with live execution enabled
+    const liveCtx = await createTestContext({ liveExecutionEnabled: true });
+    try {
+      const result = await liveCtx.client.callTool({
+        name: "claude_task",
+        arguments: {
+          project_id: "iucos",
+          objective: "mode acceptance test",
+          instructions: "test claude mode accepted",
+          execution_mode: "claude",
+          timeout: 5,
+        },
+      });
+      const data = JSON.parse((result.content as Array<{type: string; text: string}>)[0].text);
+      expect(data.task_id).toBeTruthy();
+      expect(data.was_created).toBe(true);
+    } finally {
+      await liveCtx.cleanup();
+    }
   });
 
   it("rejects script execution mode as unavailable", async () => {

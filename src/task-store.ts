@@ -20,6 +20,7 @@ export interface CreateTaskInput {
   budget_usd?: number;
   risk_classification?: string;
   protocol_version?: string;
+  delegation_depth?: number;
 }
 
 export interface TaskRow {
@@ -62,6 +63,7 @@ export interface TaskRow {
   cancel_reason: string | null;
   protocol_version: string;
   request_fingerprint: string | null;
+  delegation_depth: number;
 }
 
 export interface LogEntry {
@@ -130,6 +132,7 @@ export class TaskStore {
       budget_usd: input.budget_usd ?? null,
       risk_classification: input.risk_classification ?? "low",
       protocol_version: input.protocol_version ?? "1.0",
+      delegation_depth: input.delegation_depth ?? 0,
     });
     return createHash("sha256").update(canonical).digest("hex");
   }
@@ -181,6 +184,7 @@ export class TaskStore {
       budget_usd: input.budget_usd ?? null,
       risk_classification: input.risk_classification ?? "low",
       protocol_version: input.protocol_version ?? "1.0",
+      delegation_depth: input.delegation_depth ?? 0,
       request_fingerprint: this.computeFingerprint(input),
       status: TaskStatus.CREATED,
       created_at: now,
@@ -193,13 +197,13 @@ export class TaskStore {
           task_id, trace_id, idempotency_key, project_id, mission_id, parent_task_id,
           objective, instructions, source_references, constraints, acceptance_criteria,
           required_deliverables, execution_mode, timeout, retry_limit, retry_count,
-          budget_usd, risk_classification, protocol_version, request_fingerprint,
+          budget_usd, risk_classification, protocol_version, delegation_depth, request_fingerprint,
           status, created_at, updated_at
         ) VALUES (
           @task_id, @trace_id, @idempotency_key, @project_id, @mission_id, @parent_task_id,
           @objective, @instructions, @source_references, @constraints, @acceptance_criteria,
           @required_deliverables, @execution_mode, @timeout, @retry_limit, @retry_count,
-          @budget_usd, @risk_classification, @protocol_version, @request_fingerprint,
+          @budget_usd, @risk_classification, @protocol_version, @delegation_depth, @request_fingerprint,
           @status, @created_at, @updated_at
         )`
       )
@@ -453,6 +457,14 @@ export class TaskStore {
         "SELECT * FROM artifacts WHERE project_id = ? ORDER BY registered_at ASC"
       )
       .all(projectId);
+  }
+
+  getChildTasks(parentTaskId: string): TaskRow[] {
+    return this.db
+      .prepare<[string], TaskRow>(
+        "SELECT * FROM tasks WHERE parent_task_id = ? ORDER BY created_at ASC"
+      )
+      .all(parentTaskId);
   }
 
   getArtifactByPath(projectId: string, artifactPath: string): ArtifactRow | undefined {

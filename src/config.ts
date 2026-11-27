@@ -8,6 +8,8 @@ export interface Config {
   maxConcurrent: number;
   defaultTimeout: number;
   logLevel: string;
+  liveExecutionEnabled: boolean;
+  authToken: string | null;
 }
 
 export function loadConfig(): Config {
@@ -34,5 +36,7 @@ export function loadConfig(): Config {
     maxConcurrent,
     defaultTimeout: parseInt(process.env.DEFAULT_TIMEOUT ?? "300", 10),
     logLevel: process.env.LOG_LEVEL ?? "info",
+    liveExecutionEnabled: process.env.LIVE_EXECUTION_ENABLED === "true",
+    authToken: process.env.MCP_AUTH_TOKEN ?? null,
   };
 }

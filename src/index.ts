@@ -70,7 +70,7 @@ async function main(): Promise<void> {
 
   // Create TaskStore, auth, and runners
   const store = new TaskStore(db);
-  const auth = new ProjectAuth(db);
+  const auth = new ProjectAuth(db, config.authToken, config.liveExecutionEnabled);
   if (!auth.getProject("iucos")) {
     auth.registerProject({ project_id: "iucos", name: "IUCos", owner: "local" });
   }
@@ -78,6 +78,7 @@ async function main(): Promise<void> {
     claudePath: config.claudePath,
     model: "haiku",
     maxTurns: 10,
+    runtimeDir: config.runtimeDir,
   });
   const hermesAdapter = new HermesAdapter({
     hermesPath: config.hermesPath,
@@ -121,6 +122,18 @@ async function main(): Promise<void> {
     if (!isAllowedOrigin(origin)) {
       res.status(403).json({ error: "Forbidden: non-localhost origin" });
       return;
+    }
+    next();
+  });
+
+  // Token authentication middleware for /mcp
+  app.use("/mcp", (req, res, next) => {
+    if (config.authToken) {
+      const token = req.headers.authorization?.replace("Bearer ", "");
+      if (!auth.validateToken(token)) {
+        res.status(401).json({ error: "Unauthorized" });
+        return;
+      }
     }
     next();
   });

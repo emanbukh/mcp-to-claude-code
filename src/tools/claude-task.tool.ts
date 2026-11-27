@@ -66,6 +66,14 @@ export function registerTaskTool(
           };
         }
 
+        // P2-F01: Check live execution is allowed for this mode
+        if (!auth.isLiveExecutionAllowed(params.execution_mode)) {
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify({ error: `Live execution is disabled. Mode '${params.execution_mode}' requires LIVE_EXECUTION_ENABLED=true` }) }],
+            isError: true,
+          };
+        }
+
         // R2-006: Reject unavailable execution modes before creating the task
         const SUPPORTED_MODES = new Set(["mock", "claude", "hermes"]);
         if (!SUPPORTED_MODES.has(params.execution_mode)) {

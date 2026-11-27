@@ -331,4 +331,14 @@ export class TaskRunner {
   getActiveCount(): number {
     return this.activeTasks;
   }
+
+  /**
+   * Checks if a task is a child of a currently active (running) task.
+   * Used by DelegationManager to allow child tasks to bypass concurrency limits.
+   */
+  isChildOfActiveTask(taskId: string): boolean {
+    const task = this.store.getTask(taskId);
+    if (!task?.parent_task_id) return false;
+    return this.activeAborts.has(task.parent_task_id);
+  }
 }

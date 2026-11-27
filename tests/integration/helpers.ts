@@ -21,14 +21,14 @@ export interface TestContext {
   cleanup: () => Promise<void>;
 }
 
-export async function createTestContext(): Promise<TestContext> {
+export async function createTestContext(configOverrides?: Partial<Config>): Promise<TestContext> {
   // In-memory SQLite
   const db = new Database(":memory:");
   initDatabase(db);
 
   // Store and runner
   const store = new TaskStore(db);
-  const runners = new Map([["mock", mockRunner]]);
+  const runners = new Map([["mock", mockRunner], ["claude", mockRunner], ["hermes", mockRunner]]);
   const runner = new TaskRunner(store, runners, 5);
 
   // Config
@@ -49,10 +49,13 @@ export async function createTestContext(): Promise<TestContext> {
     maxConcurrent: 5,
     defaultTimeout: 300,
     logLevel: "info",
+    liveExecutionEnabled: false,
+    authToken: null,
+    ...configOverrides,
   };
 
   // Project auth
-  const auth = new ProjectAuth(db);
+  const auth = new ProjectAuth(db, config.authToken, config.liveExecutionEnabled);
   // Register test projects used in integration tests
   for (const proj of ["test-proj", "persist-proj", "iucos", "proj-restart", "proj-1", "proj-wrong"]) {
     if (!auth.getProject(proj)) {

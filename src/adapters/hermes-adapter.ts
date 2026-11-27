@@ -9,6 +9,7 @@ export interface HermesAdapterConfig {
   profile?: string;
   model?: string;
   maxTurns?: number;
+  workspaceDir?: string;
 }
 
 interface HermesStreamEvent {
@@ -43,6 +44,15 @@ export class HermesAdapter {
   }
 
   private parseStreamOutput(stdout: string, durationMs: number): RunnerResult {
+    if (!stdout.trim()) {
+      return {
+        success: false,
+        summary: "Hermes produced empty output",
+        errors: ["Empty stdout"],
+        usage: { duration_ms: durationMs },
+      };
+    }
+
     const lines = stdout.trim().split("\n").filter(Boolean);
     const events: HermesStreamEvent[] = [];
     const textParts: string[] = [];
@@ -52,6 +62,14 @@ export class HermesAdapter {
         const event = JSON.parse(line) as HermesStreamEvent;
         events.push(event);
         if (event.type === "text" && event.content) textParts.push(event.content);
+        if (event.type === "error") {
+          return {
+            success: false,
+            summary: redactSecrets(event.content ?? "Hermes error event"),
+            errors: [redactSecrets(event.content ?? "Unknown error")],
+            usage: { duration_ms: durationMs },
+          };
+        }
       } catch { /* skip non-JSON */ }
     }
 
@@ -59,15 +77,25 @@ export class HermesAdapter {
     const startEvent = events.find(e => e.type === "start");
     const summary = textParts[textParts.length - 1] ?? "Hermes execution completed";
 
+    if (!endEvent) {
+      return {
+        success: false,
+        summary: "Hermes execution incomplete: no terminal event received",
+        warnings: ["Missing end event — output may be truncated"],
+        result: { text_segments: textParts.length },
+        usage: { duration_ms: durationMs },
+      };
+    }
+
     return {
       success: true,
       summary: redactSecrets(summary),
       result: { hermes_session_id: startEvent?.session_id, text_segments: textParts.length, total_events: events.length },
       usage: {
-        input_tokens: endEvent?.usage?.input_tokens,
-        output_tokens: endEvent?.usage?.output_tokens,
-        cost_usd: endEvent?.cost,
-        duration_ms: endEvent?.duration_ms ?? durationMs,
+        input_tokens: endEvent.usage?.input_tokens,
+        output_tokens: endEvent.usage?.output_tokens,
+        cost_usd: endEvent.cost,
+        duration_ms: endEvent.duration_ms ?? durationMs,
       },
     };
   }
@@ -77,6 +105,7 @@ export class HermesAdapter {
     if (this.config.model) args.push("--model", this.config.model);
     if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
     if (task.timeout) args.push("--run-budget", String(task.timeout));
+    if (this.config.workspaceDir) args.push("--in", this.config.workspaceDir);
     return args;
   }
 

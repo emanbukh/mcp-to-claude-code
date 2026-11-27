@@ -16,9 +16,32 @@ interface ProjectRow {
 
 export class ProjectAuth {
   private db: Database.Database;
+  private requiredToken: string | null;
+  private liveExecutionEnabled: boolean;
 
-  constructor(db: Database.Database) {
+  constructor(db: Database.Database, requiredToken: string | null = null, liveExecutionEnabled = false) {
     this.db = db;
+    this.requiredToken = requiredToken;
+    this.liveExecutionEnabled = liveExecutionEnabled;
+  }
+
+  /**
+   * Validates an auth token against the configured required token.
+   * If no token is configured, all requests are allowed (local dev mode).
+   */
+  validateToken(token: string | undefined): boolean {
+    if (!this.requiredToken) return true; // No token configured = local dev mode
+    if (!token) return false;
+    return token === this.requiredToken;
+  }
+
+  /**
+   * Checks whether live execution is allowed for the given mode.
+   * "mock" is always allowed; "claude" and "hermes" require liveExecutionEnabled.
+   */
+  isLiveExecutionAllowed(mode: string): boolean {
+    if (mode === "mock") return true;
+    return this.liveExecutionEnabled;
   }
 
   registerProject(reg: ProjectRegistration): void {

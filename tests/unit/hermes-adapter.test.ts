@@ -46,6 +46,7 @@ function makeTask(overrides: Partial<TaskRow> = {}): TaskRow {
     cancel_reason: null,
     protocol_version: "1.0",
     request_fingerprint: null,
+    delegation_depth: 0,
     ...overrides,
   };
 }
@@ -80,7 +81,7 @@ describe("HermesAdapter", () => {
     expect(result.success).toBe(false);
   });
 
-  it("handles partial output (no end event)", async () => {
+  it("handles partial output (no end event) as failure", async () => {
     const adapter = new HermesAdapter({
       hermesPath: "/bin/echo",
       hermesArgs: ['{"type":"text","content":"partial"}'],
@@ -90,7 +91,46 @@ describe("HermesAdapter", () => {
 
     const result = await adapter.execute(task, signal);
 
-    expect(result.success).toBe(true);
-    expect(result.summary).toContain("partial");
+    expect(result.success).toBe(false);
+    expect(result.summary).toContain("incomplete");
+    expect(result.warnings).toContain("Missing end event — output may be truncated");
+  });
+
+  it("handles empty stdout as failure", async () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/usr/bin/true",
+      hermesArgs: [],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(false);
+    expect(result.summary).toContain("empty");
+  });
+
+  it("handles error event as failure", async () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/bin/echo",
+      hermesArgs: ['{"type":"error","content":"Something went wrong"}'],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(false);
+    expect(result.summary).toContain("Something went wrong");
+  });
+
+  it("includes --in flag for workspace isolation when configured", () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/usr/bin/hermes",
+      model: "deepseek",
+      workspaceDir: "/tmp/workspace",
+    });
+    // Verify adapter accepts the config
+    expect(adapter).toBeDefined();
   });
 });

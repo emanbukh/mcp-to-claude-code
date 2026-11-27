@@ -104,4 +104,7 @@ export function initDatabase(db: Database.Database): void {
   if (!cols.some((c) => c.name === "protocol_version")) {
     db.exec("ALTER TABLE tasks ADD COLUMN protocol_version TEXT NOT NULL DEFAULT '1.0'");
   }
+  if (!cols.some((c) => c.name === "delegation_depth")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN delegation_depth INTEGER NOT NULL DEFAULT 0");
+  }
 }

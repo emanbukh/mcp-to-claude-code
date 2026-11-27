@@ -1,3 +1,5 @@
+import path from "node:path";
+import fs from "node:fs";
 import { SubprocessRunner } from "../subprocess-runner.js";
 import type { RunnerResult, ExecutionRunner } from "../task-runner.js";
 import type { TaskRow } from "../task-store.js";
@@ -9,6 +11,7 @@ export interface ClaudeAdapterConfig {
   model?: string;
   maxBudgetUsd?: number;
   maxTurns?: number;
+  runtimeDir?: string;
 }
 
 interface ClaudeJsonOutput {
@@ -50,9 +53,17 @@ export class ClaudeAdapter {
     if (result.cancelled) return { success: false, summary: "Claude Code execution cancelled", usage: { duration_ms: result.durationMs } };
     if (result.exitCode !== 0) return { success: false, summary: `Claude Code exited with code ${result.exitCode}`, errors: [redactSecrets(result.stderr || "Non-zero exit code")], usage: { duration_ms: result.durationMs } };
 
+    if (!result.stdout.trim()) {
+      return { success: false, summary: "Claude Code produced empty output", errors: ["Empty stdout"], usage: { duration_ms: result.durationMs } };
+    }
+
     let parsed: ClaudeJsonOutput;
     try { parsed = JSON.parse(result.stdout.trim()); }
     catch { return { success: false, summary: "Failed to parse Claude Code JSON output", errors: ["JSON parse error"], usage: { duration_ms: result.durationMs } }; }
+
+    if (!parsed.type) {
+      return { success: false, summary: "Claude Code output missing required 'type' field", errors: ["Missing 'type' field in output"], usage: { duration_ms: result.durationMs } };
+    }
 
     if (parsed.is_error) return { success: false, summary: redactSecrets(parsed.result ?? "Claude Code error"), errors: parsed.errors?.map(redactSecrets) ?? ["Unknown error"], usage: this.extractUsage(parsed, result.durationMs) };
 
@@ -69,16 +80,21 @@ export class ClaudeAdapter {
     if (this.config.model) args.push("--model", this.config.model);
     if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));
     if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
+    if (task.project_id && this.config.runtimeDir) {
+      const workspaceDir = path.join(this.config.runtimeDir, "workspaces", task.project_id);
+      fs.mkdirSync(workspaceDir, { recursive: true });
+      args.push("--add-dir", workspaceDir);
+    }
     return args;
   }
 
   private extractUsage(parsed: ClaudeJsonOutput, durationMs: number): RunnerResult["usage"] {
     return {
-      input_tokens: parsed.usage?.input_tokens ?? 0,
-      output_tokens: parsed.usage?.output_tokens ?? 0,
+      input_tokens: parsed.usage?.input_tokens,
+      output_tokens: parsed.usage?.output_tokens,
       cache_creation_tokens: parsed.usage?.cache_creation_input_tokens,
       cache_read_tokens: parsed.usage?.cache_read_input_tokens,
-      cost_usd: parsed.total_cost_usd ?? 0,
+      cost_usd: parsed.total_cost_usd,
       duration_ms: parsed.duration_ms ?? durationMs,
     };
   }
