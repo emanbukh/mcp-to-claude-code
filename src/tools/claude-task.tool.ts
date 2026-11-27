@@ -74,11 +74,19 @@ export function registerTaskTool(
           };
         }
 
+        // Block direct hermes execution via public MCP interface — only available via delegation
+        if (params.execution_mode === "hermes") {
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify({ error: "Direct Hermes execution not permitted. Use Claude execution mode for Hermes delegation." }) }],
+            isError: true,
+          };
+        }
+
         // R2-006: Reject unavailable execution modes before creating the task
-        const SUPPORTED_MODES = new Set(["mock", "claude", "hermes"]);
+        const SUPPORTED_MODES = new Set(["mock", "claude"]);
         if (!SUPPORTED_MODES.has(params.execution_mode)) {
           return {
-            content: [{ type: "text" as const, text: JSON.stringify({ error: `Execution mode '${params.execution_mode}' is not currently available. Supported: mock, claude, hermes` }) }],
+            content: [{ type: "text" as const, text: JSON.stringify({ error: `Execution mode '${params.execution_mode}' is not currently available. Supported: mock, claude` }) }],
             isError: true,
           };
         }

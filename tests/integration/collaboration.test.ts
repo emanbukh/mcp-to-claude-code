@@ -19,7 +19,7 @@ describe("End-to-end simulated collaboration", () => {
     db = new Database(":memory:");
     initDatabase(db);
     store = new TaskStore(db);
-    auth = new ProjectAuth(db, null, false);
+    auth = new ProjectAuth(db, null, true); // liveExecutionEnabled for delegation tests
     auth.registerProject({ project_id: "iucos", name: "IUCos", owner: "local" });
 
     // Create a "Claude orchestrator" runner that delegates to Hermes
@@ -73,7 +73,7 @@ describe("End-to-end simulated collaboration", () => {
     ]);
     // Need concurrency > 1 so child can run while parent holds a slot
     runner = new TaskRunner(store, runners, 3);
-    delegation = new DelegationManager(store, runner);
+    delegation = new DelegationManager(store, runner, auth);
   });
 
   afterEach(() => {
@@ -188,7 +188,7 @@ describe("End-to-end simulated collaboration", () => {
     ]);
     const correctingTaskRunner = new TaskRunner(store, runners, 3);
     // Update delegation to use new runner
-    delegation = new DelegationManager(store, correctingTaskRunner);
+    delegation = new DelegationManager(store, correctingTaskRunner, auth);
 
     const { task: parent } = store.createTask({
       project_id: "iucos",
@@ -285,7 +285,7 @@ describe("End-to-end simulated collaboration", () => {
       ["claude", slowOrchestrator],
     ]);
     const cancelRunner = new TaskRunner(store, runners, 3);
-    delegation = new DelegationManager(store, cancelRunner);
+    delegation = new DelegationManager(store, cancelRunner, auth);
 
     const { task: parent } = store.createTask({
       project_id: "iucos",

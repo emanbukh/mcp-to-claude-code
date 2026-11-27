@@ -239,6 +239,19 @@ export class TaskRunner {
       clearTimeout(timeoutHandle);
       this.activeAborts.delete(taskId);
       this.activeTasks--;
+
+      // Propagate cancellation/interruption to children
+      const finalTask = this.store.getTask(taskId);
+      if (finalTask && (finalTask.status === TaskStatus.CANCELLED || finalTask.status === TaskStatus.INTERRUPTED || finalTask.status === TaskStatus.FAILED)) {
+        const children = this.store.getChildTasks(taskId);
+        for (const child of children) {
+          const terminalStatuses = new Set([TaskStatus.CANCELLED, TaskStatus.FAILED, TaskStatus.EXECUTION_COMPLETED, TaskStatus.INTERRUPTED]);
+          if (!terminalStatuses.has(child.status as TaskStatus)) {
+            this.cancel(child.task_id, `Parent ${taskId} terminated: ${finalTask.status}`);
+          }
+        }
+      }
+
       this.drainQueue();
     }
   }
@@ -313,30 +326,47 @@ export class TaskRunner {
   }
 
   cancel(taskId: string, reason?: string): boolean {
+    let cancelled = false;
     const controller = this.activeAborts.get(taskId);
     if (controller) {
       this.store.appendLog(taskId, "info", `Cancellation requested: ${reason ?? "no reason"}`);
       controller.abort(reason ? new Error(reason) : undefined);
-      return true;
-    }
-
-    const task = this.store.getTask(taskId);
-    if (task) {
-      const terminalStatuses = new Set([
-        TaskStatus.ACCEPTED,
-        TaskStatus.FAILED,
-        TaskStatus.CANCELLED,
-        TaskStatus.INTERRUPTED,
-        TaskStatus.EXECUTION_COMPLETED,
-      ]);
-      if (!terminalStatuses.has(task.status as TaskStatus)) {
-        this.store.appendLog(taskId, "info", `Cancellation requested: ${reason ?? "no reason"}`);
-        this.store.cancelTask(taskId, reason);
-        return true;
+      cancelled = true;
+    } else {
+      const task = this.store.getTask(taskId);
+      if (task) {
+        const terminalStatuses = new Set([
+          TaskStatus.ACCEPTED,
+          TaskStatus.FAILED,
+          TaskStatus.CANCELLED,
+          TaskStatus.INTERRUPTED,
+          TaskStatus.EXECUTION_COMPLETED,
+        ]);
+        if (!terminalStatuses.has(task.status as TaskStatus)) {
+          this.store.appendLog(taskId, "info", `Cancellation requested: ${reason ?? "no reason"}`);
+          this.store.cancelTask(taskId, reason);
+          cancelled = true;
+        }
       }
     }
 
-    return false;
+    // Propagate cancellation to children
+    if (cancelled) {
+      const children = this.store.getChildTasks(taskId);
+      for (const child of children) {
+        const terminalStatuses = new Set([
+          TaskStatus.CANCELLED,
+          TaskStatus.FAILED,
+          TaskStatus.EXECUTION_COMPLETED,
+          TaskStatus.INTERRUPTED,
+        ]);
+        if (!terminalStatuses.has(child.status as TaskStatus)) {
+          this.cancel(child.task_id, `Parent ${taskId} cancelled: ${reason ?? "no reason"}`);
+        }
+      }
+    }
+
+    return cancelled;
   }
 
   getActiveCount(): number {

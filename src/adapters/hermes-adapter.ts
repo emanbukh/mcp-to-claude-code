@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { SubprocessRunner } from "../subprocess-runner.js";
 import type { RunnerResult, ExecutionRunner } from "../task-runner.js";
 import type { TaskRow } from "../task-store.js";
@@ -7,6 +9,7 @@ export interface HermesAdapterConfig {
   hermesPath: string;
   hermesArgs?: string[];  // override for testing
   profile?: string;
+  requiredProfile?: string;
   model?: string;
   maxTurns?: number;
   workspaceDir?: string;
@@ -31,6 +34,18 @@ export class HermesAdapter {
   }
 
   async execute(task: TaskRow, signal: AbortSignal): Promise<RunnerResult> {
+    // Check required profile exists before execution
+    if (this.config.requiredProfile) {
+      const profileDir = join(process.env.HOME ?? "/tmp", ".hermes", "profiles", this.config.requiredProfile);
+      if (!existsSync(profileDir)) {
+        return {
+          success: false,
+          summary: `Required Hermes profile '${this.config.requiredProfile}' not found`,
+          errors: [`Profile directory does not exist: ${profileDir}`],
+        };
+      }
+    }
+
     const args = this.config.hermesArgs ?? this.buildArgs(task);
     const result = await this.subprocessRunner.run(this.config.hermesPath, args, {
       timeout: task.timeout * 1000, killGrace: 3000, signal,
@@ -60,6 +75,7 @@ export class HermesAdapter {
     for (const line of lines) {
       try {
         const event = JSON.parse(line) as HermesStreamEvent;
+        if (!event.type || typeof event.type !== "string") continue; // Skip malformed events
         events.push(event);
         if (event.type === "text" && event.content) textParts.push(event.content);
         if (event.type === "error") {

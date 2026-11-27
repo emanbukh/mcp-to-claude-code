@@ -19,7 +19,7 @@ describe("Integration: MCP Server", () => {
     await ctx.cleanup();
   });
 
-  it("tool discovery returns exactly 7 tools sorted alphabetically", async () => {
+  it("tool discovery returns exactly 8 tools sorted alphabetically", async () => {
     const { tools } = await ctx.client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
@@ -27,11 +27,12 @@ describe("Integration: MCP Server", () => {
       "claude_files",
       "claude_health",
       "claude_logs",
+      "claude_progress",
       "claude_result",
       "claude_status",
       "claude_task",
     ]);
-    expect(tools).toHaveLength(7);
+    expect(tools).toHaveLength(8);
   });
 
   it("health check returns version and claude_available", async () => {
@@ -218,11 +219,11 @@ describe("Integration: MCP Server", () => {
     expect(result.isError).toBe(true);
   });
 
-  it("MCP tool schemas include claude and hermes execution modes", async () => {
+  it("MCP tool schemas include claude and mock execution modes", async () => {
     const { tools } = await ctx.client.listTools();
     const taskTool = tools.find((t) => t.name === "claude_task");
     expect(taskTool).toBeTruthy();
-    // Verify execution_mode enum includes all supported modes via inputSchema
+    // Verify execution_mode enum includes supported modes via inputSchema
     const schema = taskTool!.inputSchema as any;
     const execModeProp = schema?.properties?.execution_mode;
     // enum may be top-level or nested in anyOf (Zod .default() wrapping)
@@ -232,14 +233,32 @@ describe("Integration: MCP Server", () => {
       [];
     if (enumValues.length > 0) {
       expect(enumValues).toContain("claude");
-      expect(enumValues).toContain("hermes");
       expect(enumValues).toContain("mock");
     } else {
       // Fallback: description on the property should mention the modes
       const desc: string = execModeProp?.description ?? "";
       expect(desc).toContain("claude");
-      expect(desc).toContain("hermes");
       expect(desc).toContain("mock");
+    }
+  });
+
+  it("rejects direct hermes execution mode via MCP", async () => {
+    const liveCtx = await createTestContext({ liveExecutionEnabled: true });
+    try {
+      const result = await liveCtx.client.callTool({
+        name: "claude_task",
+        arguments: {
+          project_id: "iucos",
+          objective: "test",
+          instructions: "test",
+          execution_mode: "hermes",
+        },
+      });
+      expect(result.isError).toBe(true);
+      const parsed = parseResult(result) as { error: string };
+      expect(parsed.error).toContain("Direct Hermes execution not permitted");
+    } finally {
+      await liveCtx.cleanup();
     }
   });
 

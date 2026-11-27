@@ -14,6 +14,7 @@ import { TaskRunner } from "./task-runner.js";
 import { mockRunner } from "./mock-runner.js";
 import { registerAllTools } from "./register-tools.js";
 import { ProjectAuth } from "./auth.js";
+import { DelegationManager } from "./delegation.js";
 import { isAllowedOrigin, isAllowedHost, redactSecrets } from "./security.js";
 import type { Config } from "./config.js";
 import { ClaudeAdapter } from "./adapters/claude-adapter.js";
@@ -52,6 +53,12 @@ function createMcpServer(
 async function main(): Promise<void> {
   const config = loadConfig();
 
+  // R2-F02: Require auth token when live execution is enabled
+  if (config.liveExecutionEnabled && !config.authToken) {
+    console.error("FATAL: LIVE_EXECUTION_ENABLED=true requires MCP_AUTH_TOKEN to be set");
+    process.exit(1);
+  }
+
   const available = await checkPortAvailable(config.port);
   if (!available) {
     console.error(`Port ${config.port} is already in use. Exiting.`);
@@ -80,11 +87,14 @@ async function main(): Promise<void> {
     maxTurns: 10,
     runtimeDir: config.runtimeDir,
     claudeMdPath: path.join("config", "CLAUDE.md"),
+    port: config.port,
+    authToken: config.authToken,
   });
   const hermesAdapter = new HermesAdapter({
     hermesPath: config.hermesPath,
     model: "deepseek-v4-flash",
     maxTurns: 30,
+    requiredProfile: "iucos-executor",
   });
 
   const runners = new Map([
@@ -93,6 +103,9 @@ async function main(): Promise<void> {
     ["hermes", hermesAdapter.toRunner()],
   ]);
   const taskRunner = new TaskRunner(store, runners, config.maxConcurrent);
+
+  // Create DelegationManager
+  const delegation = new DelegationManager(store, taskRunner, auth);
 
   // Reconcile tasks from previous run
   const reconciled = taskRunner.reconcileOnStartup();
@@ -217,6 +230,71 @@ async function main(): Promise<void> {
     } else {
       res.status(404).json({ error: "Session not found" });
     }
+  });
+
+  // Internal delegation API — used by Claude Code subprocess
+  app.post("/internal/delegate", async (req, res) => {
+    if (config.authToken) {
+      const token = req.headers.authorization?.replace("Bearer ", "");
+      if (!auth.validateToken(token)) { res.status(401).json({ error: "Unauthorized" }); return; }
+    }
+    try {
+      const { parent_task_id, objective, instructions, timeout, budget_usd } = req.body;
+      if (!parent_task_id || !objective || !instructions) {
+        res.status(400).json({ error: "Missing required fields" }); return;
+      }
+      const parent = store.getTask(parent_task_id);
+      if (!parent) { res.status(404).json({ error: "Parent task not found" }); return; }
+      if (!auth.isAuthorized(parent.project_id)) { res.status(403).json({ error: "Project not authorized" }); return; }
+      if (parent.status !== "RUNNING") { res.status(409).json({ error: "Parent task is not running" }); return; }
+
+      const result = delegation.delegate({
+        parent_task_id,
+        project_id: parent.project_id,
+        trace_id: parent.trace_id,
+        objective,
+        instructions,
+        timeout: timeout ?? 60,
+        budget_usd,
+      });
+
+      if (result.created) {
+        delegation.executeChild(result.task.task_id).catch(() => {});
+      }
+
+      res.json({ task_id: result.task.task_id, trace_id: result.task.trace_id, status: result.task.status, created: result.created });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/internal/task/:taskId", async (req, res) => {
+    if (config.authToken) {
+      const token = req.headers.authorization?.replace("Bearer ", "");
+      if (!auth.validateToken(token)) { res.status(401).json({ error: "Unauthorized" }); return; }
+    }
+    const task = store.getTask(req.params.taskId);
+    if (!task) { res.status(404).json({ error: "Task not found" }); return; }
+    if (!auth.isAuthorized(task.project_id)) { res.status(403).json({ error: "Not authorized" }); return; }
+
+    const safeJsonParse = (s: string | null) => { if (!s) return undefined; try { return JSON.parse(s); } catch { return s; } };
+    res.json({
+      task_id: task.task_id, trace_id: task.trace_id, status: task.status,
+      summary: task.summary, result: safeJsonParse(task.result),
+      errors: safeJsonParse(task.errors), usage_cost_usd: task.usage_cost_usd,
+      usage_duration_ms: task.usage_duration_ms,
+    });
+  });
+
+  app.post("/internal/task/:taskId/cancel", async (req, res) => {
+    if (config.authToken) {
+      const token = req.headers.authorization?.replace("Bearer ", "");
+      if (!auth.validateToken(token)) { res.status(401).json({ error: "Unauthorized" }); return; }
+    }
+    const task = store.getTask(req.params.taskId);
+    if (!task) { res.status(404).json({ error: "Task not found" }); return; }
+    taskRunner.cancel(task.task_id, req.body?.reason ?? "Cancelled via delegation API");
+    res.json({ cancelled: true });
   });
 
   // GET /health handler (non-MCP)

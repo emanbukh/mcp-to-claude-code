@@ -13,6 +13,8 @@ export interface ClaudeAdapterConfig {
   maxTurns?: number;
   runtimeDir?: string;
   claudeMdPath?: string;
+  port?: number;
+  authToken?: string | null;
 }
 
 interface ClaudeJsonOutput {
@@ -133,6 +135,30 @@ export class ClaudeAdapter {
       const workspaceDir = path.join(this.config.runtimeDir, "workspaces", task.project_id);
       fs.mkdirSync(workspaceDir, { recursive: true });
       args.push("--add-dir", workspaceDir);
+    }
+
+    // Delegation interface — tell Claude Code how to delegate to Hermes
+    if (this.config.port) {
+      const delegationPrompt = [
+        `\n## Hermes Delegation Interface`,
+        `To delegate work to Hermes, use curl from your Bash tool:`,
+        ``,
+        `### Delegate task:`,
+        `curl -s -X POST http://127.0.0.1:${this.config.port}/internal/delegate \\`,
+        `  -H "Content-Type: application/json" \\`,
+        this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}" \\` : '',
+        `  -d '{"parent_task_id":"${task.task_id}","objective":"...","instructions":"...","timeout":60}'`,
+        ``,
+        `### Check child status:`,
+        `curl -s http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID \\`,
+        this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}"` : '',
+        ``,
+        `### Cancel child:`,
+        `curl -s -X POST http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID/cancel \\`,
+        this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}"` : '',
+      ].filter(Boolean).join("\n");
+
+      args.push("--append-system-prompt", delegationPrompt);
     }
 
     return args;

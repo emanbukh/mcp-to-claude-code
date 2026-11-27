@@ -7,6 +7,7 @@ export interface CreateTaskInput {
   project_id: string;
   mission_id?: string;
   parent_task_id?: string;
+  trace_id?: string;
   objective: string;
   instructions: string;
   idempotency_key?: string;
@@ -167,7 +168,7 @@ export class TaskStore {
 
     const now = new Date().toISOString();
     const task_id = `task-${uuidv4()}`;
-    const trace_id = `trace-${uuidv4()}`;
+    const trace_id = input.trace_id ?? `trace-${uuidv4()}`;
 
     const row = {
       task_id,

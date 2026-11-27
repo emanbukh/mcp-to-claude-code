@@ -33,6 +33,8 @@ describe("DelegationManager", () => {
       instructions: "Do parent work",
       execution_mode: "mock",
     });
+    // Parent must be RUNNING for delegation
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
 
     const { task: child, created } = delegation.delegate({
       parent_task_id: parent.task_id,
@@ -47,6 +49,8 @@ describe("DelegationManager", () => {
     expect(child.parent_task_id).toBe(parent.task_id);
     expect(child.execution_mode).toBe("hermes");
     expect(child.delegation_depth).toBe(1);
+    // Verify child inherits parent's trace_id
+    expect(child.trace_id).toBe(parent.trace_id);
   });
 
   it("enforces max delegation depth", () => {
@@ -57,6 +61,7 @@ describe("DelegationManager", () => {
       instructions: "Parent",
       execution_mode: "mock",
     });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
 
     // Delegate to create child at depth 1
     const { task: child } = delegation.delegate({
@@ -69,6 +74,9 @@ describe("DelegationManager", () => {
     });
 
     expect(child.delegation_depth).toBe(1);
+
+    // Set child to RUNNING so we can attempt delegation from it
+    store.updateStatus(child.task_id, TaskStatus.RUNNING);
 
     // Attempting to delegate from the child (depth 1) should fail
     expect(() =>
@@ -89,6 +97,7 @@ describe("DelegationManager", () => {
       objective: "Parent",
       instructions: "Parent",
     });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
 
     expect(() =>
       delegation.delegate({
@@ -121,6 +130,7 @@ describe("DelegationManager", () => {
       objective: "Parent",
       instructions: "Parent",
     });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
 
     delegation.delegate({
       parent_task_id: parent.task_id,
@@ -152,6 +162,7 @@ describe("DelegationManager", () => {
       objective: "Parent",
       instructions: "Parent",
     });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
 
     const { task: child } = delegation.delegate({
       parent_task_id: parent.task_id,
@@ -164,5 +175,57 @@ describe("DelegationManager", () => {
 
     const completed = await delegation.executeChild(child.task_id);
     expect(completed.status).toBe(TaskStatus.EXECUTION_COMPLETED);
+  });
+
+  it("rejects delegation when parent is not RUNNING", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Parent",
+      instructions: "Parent",
+    });
+    // Parent is CREATED, not RUNNING
+    expect(() =>
+      delegation.delegate({
+        parent_task_id: parent.task_id,
+        project_id: "proj-1",
+        trace_id: parent.trace_id,
+        objective: "Child",
+        instructions: "Child",
+        timeout: 60,
+      })
+    ).toThrow("Cannot delegate: parent is CREATED, must be RUNNING");
+  });
+
+  it("enforces max children per parent limit", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Parent",
+      instructions: "Parent",
+    });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
+
+    // Create 5 children (the limit)
+    for (let i = 0; i < 5; i++) {
+      delegation.delegate({
+        parent_task_id: parent.task_id,
+        project_id: "proj-1",
+        trace_id: parent.trace_id,
+        objective: `Child ${i}`,
+        instructions: `Child ${i}`,
+        timeout: 60,
+      });
+    }
+
+    // 6th should fail
+    expect(() =>
+      delegation.delegate({
+        parent_task_id: parent.task_id,
+        project_id: "proj-1",
+        trace_id: parent.trace_id,
+        objective: "Child 6",
+        instructions: "Child 6",
+        timeout: 60,
+      })
+    ).toThrow("Max children per parent (5) exceeded");
   });
 });

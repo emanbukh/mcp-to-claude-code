@@ -10,6 +10,7 @@ import { registerResultTool } from "./tools/claude-result.tool.js";
 import { registerCancelTool } from "./tools/claude-cancel.tool.js";
 import { registerLogsTool } from "./tools/claude-logs.tool.js";
 import { registerFilesTool } from "./tools/claude-files.tool.js";
+import { registerProgressTool } from "./tools/claude-progress.tool.js";
 
 export function registerAllTools(
   server: McpServer,
@@ -25,4 +26,5 @@ export function registerAllTools(
   registerCancelTool(server, store, runner, auth);
   registerLogsTool(server, store, auth);
   registerFilesTool(server, config, store, auth);
+  registerProgressTool(server, store, auth);
 }
