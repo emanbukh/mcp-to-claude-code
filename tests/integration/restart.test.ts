@@ -89,4 +89,34 @@ describe("Process restart reconciliation (R2-006)", () => {
 
     db2.close();
   }, 10000);
+
+  it("protocol_version persists across DB close and reopen", () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "restart-proto-"));
+    dbPath = path.join(tmpDir, "tasks.db");
+
+    // Phase 1: Create task and close DB
+    let savedTaskId: string;
+    {
+      const db1 = new Database(dbPath);
+      initDatabase(db1);
+      const store1 = new TaskStore(db1);
+      const { task } = store1.createTask({
+        project_id: "proto-test",
+        objective: "Protocol version test",
+        instructions: "Check that protocol_version survives restart",
+      });
+      savedTaskId = task.task_id;
+      expect(task.protocol_version).toBe("1.0");
+      db1.close();
+    }
+
+    // Phase 2: Reopen DB and verify protocol_version is still "1.0"
+    const db2 = new Database(dbPath);
+    initDatabase(db2);
+    const store2 = new TaskStore(db2);
+    const retrieved = store2.getTask(savedTaskId);
+    expect(retrieved).toBeDefined();
+    expect(retrieved!.protocol_version).toBe("1.0");
+    db2.close();
+  });
 });

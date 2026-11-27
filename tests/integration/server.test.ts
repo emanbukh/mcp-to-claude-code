@@ -190,6 +190,31 @@ describe("Integration: MCP Server", () => {
     expect(result.isError).toBe(true);
   });
 
+  it("MCP tool schemas include claude and hermes execution modes", async () => {
+    const { tools } = await ctx.client.listTools();
+    const taskTool = tools.find((t) => t.name === "claude_task");
+    expect(taskTool).toBeTruthy();
+    // Verify execution_mode enum includes all supported modes via inputSchema
+    const schema = taskTool!.inputSchema as any;
+    const execModeProp = schema?.properties?.execution_mode;
+    // enum may be top-level or nested in anyOf (Zod .default() wrapping)
+    const enumValues: string[] =
+      execModeProp?.enum ??
+      execModeProp?.anyOf?.find((s: any) => s.enum)?.enum ??
+      [];
+    if (enumValues.length > 0) {
+      expect(enumValues).toContain("claude");
+      expect(enumValues).toContain("hermes");
+      expect(enumValues).toContain("mock");
+    } else {
+      // Fallback: description on the property should mention the modes
+      const desc: string = execModeProp?.description ?? "";
+      expect(desc).toContain("claude");
+      expect(desc).toContain("hermes");
+      expect(desc).toContain("mock");
+    }
+  });
+
   it("idempotent task creation returns same task_id", async () => {
     const args = {
       project_id: "test-proj",
