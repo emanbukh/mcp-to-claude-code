@@ -1,0 +1,66 @@
+{
+  "schema_version": "1.0",
+  "project_id": "iucos",
+  "repository": {
+    "provider": "github",
+    "url": "https://github.com/emanbukh/mcp-to-claude-code",
+    "branch": "main",
+    "last_verified_code_commit": null
+  },
+  "development": {
+    "checkpoint_node": null,
+    "current_objective": "Upgrade IUCos to persistent cross-machine development ecosystem (Master Spec v2.0)",
+    "current_task_id": null,
+    "status": "IN_PROGRESS",
+    "completed_tasks": [
+      "P1: Local MCP bridge with 8 tools",
+      "P1-R2: Security corrections (F-001 to F-008)",
+      "P1-R3: Targeted corrections (R2-001 to R2-006)",
+      "P2: Claude Code and Hermes adapters",
+      "P2 corrections: auth, delegation, scheduling, tokens",
+      "P2-C: Live Claude Code execution verified ($0.145)",
+      "P2-C: Live Claude→Hermes delegation verified ($0.11)",
+      "ChatGPT MCP connectivity via OpenAI Secure Tunnel",
+      "Autonomous execution policy (--bare flag)",
+      "Automatic artifact registration",
+      "Executor metadata fix",
+      "GitHub repo created (private)"
+    ],
+    "pending_tasks": [
+      "P0: Checkpoint/resume skills",
+      "P1-spec-v2: Persistent Coolify deployment",
+      "P1-spec-v2: Hermes migration to Coolify",
+      "P2-spec-v2: Multi-machine node runner",
+      "P3-spec-v2: Execution reliability improvements",
+      "P4-spec-v2: Persistent artifact storage",
+      "P5-spec-v2: Optimization and hardening"
+    ],
+    "blockers": [],
+    "next_action": "Complete P0 checkpoint, push to GitHub, verify MacBook can resume"
+  },
+  "hermes": {
+    "outstanding_run_ids": [],
+    "completed_run_ids": [],
+    "pending_reconciliation": []
+  },
+  "validation": {
+    "status": "PASS",
+    "last_validated_at": null,
+    "failed_checks": [],
+    "evidence_references": ["190 tests pass", "Build clean"]
+  },
+  "artifacts": [
+    {
+      "task_id": "task-a3026c84-81dc-41be-a1b4-74849aea5a3a",
+      "filename": "index.html",
+      "description": "Kuih Raya storefront (17KB, 576 lines)",
+      "registered": true
+    }
+  ],
+  "handover": {
+    "from_node": null,
+    "to_node": null,
+    "checkpoint_timestamp": null,
+    "safe_to_shutdown": false
+  }
+}

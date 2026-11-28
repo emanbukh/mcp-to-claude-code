@@ -1,0 +1,11 @@
+{
+  "project_id": "iucos",
+  "name": "IUCos — AI Collaboration Infrastructure",
+  "repository": "https://github.com/emanbukh/mcp-to-claude-code",
+  "branch": "main",
+  "coolify_project": "iucos",
+  "authorized_nodes": ["mac-mini", "macbook"],
+  "authorized_executors": ["claude", "hermes", "mock"],
+  "hermes_profile": "iucos-executor",
+  "hermes_model": "deepseek-v4-flash"
+}

@@ -1,0 +1,29 @@
+{
+  "default_policy": "autonomous",
+  "policies": {
+    "autonomous": {
+      "description": "Execute without interactive prompts. Make reasonable decisions.",
+      "skip_brainstorming": true,
+      "skip_visual_companion": true,
+      "skip_plan_approval": true,
+      "require_artifact_registration": true,
+      "require_validation": true
+    },
+    "interactive": {
+      "description": "Allow interactive prompts and approvals.",
+      "skip_brainstorming": false,
+      "skip_visual_companion": false,
+      "skip_plan_approval": false
+    },
+    "plan_only": {
+      "description": "Produce a plan but do not implement.",
+      "skip_brainstorming": false,
+      "implement": false
+    },
+    "review_only": {
+      "description": "Review existing code or artifacts without changes.",
+      "implement": false,
+      "modify_files": false
+    }
+  }
+}
