@@ -11,6 +11,23 @@ import { redactSecrets } from "../security.js";
 
 const MAX_FILE_SIZE = 1024 * 1024; // 1 MB
 
+/** Binary file extensions — return metadata only, not content */
+const BINARY_EXTENSIONS = new Set(["pdf","docx","xlsx","pptx","png","jpg","jpeg","gif","zip","tar","gz"]);
+
+const MIME_TYPES: Record<string, string> = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  zip: "application/zip",
+  tar: "application/x-tar",
+  gz: "application/gzip",
+};
+
 /** File extensions that are always blocked from reading */
 const BLOCKED_EXTENSIONS = new Set([
   ".db", ".db-wal", ".db-shm", ".key", ".pem",
@@ -53,6 +70,8 @@ export function registerFilesTool(server: McpServer, config: Config, store: Task
         .boolean()
         .default(false)
         .describe("Deprecated: use mode='read' instead. If true, read file contents."),
+      offset: z.number().int().min(0).default(0).optional().describe("Character offset for text retrieval"),
+      limit: z.number().int().min(1).max(50000).default(10000).optional().describe("Max characters to return"),
     },
     async (params) => {
       try {
@@ -245,8 +264,43 @@ export function registerFilesTool(server: McpServer, config: Config, store: Task
             };
           }
 
-          const contents = fileBuffer.toString("utf-8");
-          const redacted = redactSecrets(contents);
+          const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+
+          // Binary files: return metadata only
+          if (BINARY_EXTENSIONS.has(ext)) {
+            return {
+              content: [{ type: "text" as const, text: JSON.stringify({
+                filename,
+                type: "binary",
+                mime_type: MIME_TYPES[ext] ?? "application/octet-stream",
+                size_bytes: stat.size,
+                sha256: diskHash,
+                message: "Binary file — content not returned. Use artifact download mechanism for retrieval.",
+              }, null, 2) }],
+            };
+          }
+
+          const fullContent = fileBuffer.toString("utf-8");
+
+          // Chunked text retrieval
+          if (params.offset || params.limit) {
+            const start = params.offset ?? 0;
+            const end = start + (params.limit ?? 10000);
+            const chunk = fullContent.substring(start, end);
+            const redactedChunk = redactSecrets(chunk);
+            return {
+              content: [{ type: "text" as const, text: JSON.stringify({
+                filename,
+                chunk: redactedChunk,
+                offset: start,
+                length: chunk.length,
+                total_length: fullContent.length,
+                has_more: end < fullContent.length,
+              }, null, 2) }],
+            };
+          }
+
+          const redacted = redactSecrets(fullContent);
 
           return {
             content: [{ type: "text" as const, text: redacted }],

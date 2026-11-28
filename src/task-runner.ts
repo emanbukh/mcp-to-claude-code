@@ -5,6 +5,7 @@ import { TaskStore, TaskRow } from "./task-store.js";
 import { TaskStatus, RunnerResultSchema } from "./schemas.js";
 import { redactSecrets } from "./security.js";
 import type { ProjectAuth } from "./auth.js";
+import { validateArtifacts, type TaskValidation } from "./validation.js";
 
 export interface RunnerResult {
   success: boolean;
@@ -229,6 +230,22 @@ export class TaskRunner {
         if (this.artifactDir) {
           const taskArtifactDir = join(this.artifactDir, task.project_id, taskId);
           this.scanAndRegisterArtifacts(taskId, task.project_id, taskArtifactDir);
+
+          // Run validation on deliverables subdirectory
+          const taskArtifactDeliverableDir = join(this.artifactDir, task.project_id, taskId, "deliverables");
+          const requiredDeliverables = task.required_deliverables ? JSON.parse(task.required_deliverables) as string[] : undefined;
+          const validationResults = validateArtifacts(taskArtifactDeliverableDir, requiredDeliverables);
+          const validation: TaskValidation = {
+            task_id: taskId,
+            results: validationResults,
+            overall: validationResults.some(r => r.status === "FAILED") ? "FAILED" : "PASSED",
+            timestamp: new Date().toISOString(),
+          };
+
+          if (validation.overall === "FAILED" && requiredDeliverables?.length) {
+            const failedChecks = validationResults.filter(r => r.status === "FAILED").map(r => r.check).join(", ");
+            this.store.appendLog(taskId, "warn", `Validation: ${failedChecks}`);
+          }
         }
       } else {
         this.store.recordProgress(taskId, "execution_failed", redactSecrets(runnerResult.summary));
