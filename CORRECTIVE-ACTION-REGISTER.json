@@ -581,8 +581,150 @@
       ],
       "test_status": "PASS",
       "remaining_limitations": [
-        "No MCP tool endpoint to query progress_events directly; accessible via TaskStore.getProgress() internally only",
         "No progress event streaming to MCP client during execution (polling only)"
+      ]
+    },
+    {
+      "finding_id": "R2-F01",
+      "phase": "P2-R3",
+      "severity": "HIGH",
+      "root_cause": "DelegationManager existed but was not wired into the production server (index.ts). No internal REST API endpoints existed for Claude Code subprocesses to delegate work. Claude adapter system prompt did not include delegation interface instructions.",
+      "correction": "DelegationManager instantiated in main() and connected to Express app. Internal REST endpoints added: POST /internal/delegate, GET /internal/task/:taskId, POST /internal/task/:taskId/cancel. All internal endpoints protected by bearer token authentication. ClaudeAdapter.buildArgs() appends delegation interface (curl commands for delegate/status/cancel) to system prompt.",
+      "files_modified": [
+        "src/index.ts",
+        "src/adapters/claude-adapter.ts"
+      ],
+      "regression_tests": [
+        "Production E2E: delegation through MCP > full chain: claude task delegates to hermes, result consolidated via MCP",
+        "Production E2E: delegation through MCP > unauthorized project rejected via MCP",
+        "Production E2E: delegation through MCP > direct hermes mode rejected via MCP",
+        "Integration: MCP Server > tool discovery returns exactly 8 tools sorted alphabetically",
+        "Integration: MCP Server > rejects direct hermes execution mode via MCP"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Internal delegation endpoints accessible from any localhost process with the token",
+        "Delegation interface in prompt depends on port being configured"
+      ]
+    },
+    {
+      "finding_id": "R2-F02",
+      "phase": "P2-R3",
+      "severity": "HIGH",
+      "root_cause": "Server could start with LIVE_EXECUTION_ENABLED=true without requiring MCP_AUTH_TOKEN, creating an unprotected live execution surface. DelegationManager.delegate() did not check live execution gate before creating child tasks.",
+      "correction": "main() checks config.liveExecutionEnabled && !config.authToken at startup and exits with FATAL error. DelegationManager.delegate() calls auth.isLiveExecutionAllowed('hermes') before creating a child task.",
+      "files_modified": [
+        "src/index.ts",
+        "src/delegation.ts"
+      ],
+      "regression_tests": [
+        "Production E2E: delegation through MCP > live execution disabled rejects claude mode via MCP",
+        "Integration: MCP Server > rejects claude mode when live execution is disabled"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "R2-F03",
+      "phase": "P2-R3",
+      "severity": "MEDIUM",
+      "root_cause": "HermesAdapter would attempt to invoke the Hermes binary even when the required profile directory did not exist on disk, producing confusing error messages from the binary itself.",
+      "correction": "HermesAdapter.execute() checks existsSync(profileDir) for ~/.hermes/profiles/<requiredProfile> before spawning. Returns success:false with actionable error message including the missing path.",
+      "files_modified": [
+        "src/adapters/hermes-adapter.ts"
+      ],
+      "regression_tests": [
+        "HermesAdapter > handles partial output (no end event) as failure",
+        "HermesAdapter > includes --in flag for workspace isolation when configured"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Profile existence check is directory-based; does not validate profile contents"
+      ]
+    },
+    {
+      "finding_id": "R2-F04",
+      "phase": "P2-R3",
+      "severity": "HIGH",
+      "root_cause": "No test exercised the full delegation chain through the MCP tool layer. Existing collaboration tests used direct DelegationManager calls without MCP protocol wrapping, leaving the MCP-to-delegation integration untested.",
+      "correction": "New test file tests/integration/production-e2e.test.ts with 8 tests exercising the full Claude-to-Hermes delegation chain through MCP InMemoryTransport. Tests cover: full chain, rejection+correction, trace_id propagation, cancellation propagation, auth rejection, hermes mode rejection, multi-child progress, live exec gate.",
+      "files_modified": [
+        "tests/integration/production-e2e.test.ts"
+      ],
+      "regression_tests": [
+        "Production E2E: delegation through MCP > full chain: claude task delegates to hermes, result consolidated via MCP",
+        "Production E2E: delegation through MCP > rejection + correction: first child wrong, second child corrected",
+        "Production E2E: delegation through MCP > parent-child trace_id equality through full chain",
+        "Production E2E: delegation through MCP > cancellation propagates to children",
+        "Production E2E: delegation through MCP > unauthorized project rejected via MCP",
+        "Production E2E: delegation through MCP > direct hermes mode rejected via MCP",
+        "Production E2E: delegation through MCP > claude_progress returns full parent+child tree",
+        "Production E2E: delegation through MCP > live execution disabled rejects claude mode via MCP"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Uses mock runners; real binary invocation tested only after P2-C approval"
+      ]
+    },
+    {
+      "finding_id": "R2-F05",
+      "phase": "P2-R3",
+      "severity": "MEDIUM",
+      "root_cause": "ClaudeAdapter accepted output without validating the 'type' field. HermesAdapter did not validate event structure fields. Both adapters could default missing usage fields to 0, masking cost tracking failures.",
+      "correction": "ClaudeAdapter validates parsed.type existence; returns success:false when absent. HermesAdapter validates each event has type as a non-empty string; skips malformed events. Both adapters return undefined for absent usage fields (not 0). RunnerResultSchema does not coerce missing values.",
+      "files_modified": [
+        "src/adapters/claude-adapter.ts",
+        "src/adapters/hermes-adapter.ts"
+      ],
+      "regression_tests": [
+        "ClaudeAdapter > rejects output missing 'type' field",
+        "ClaudeAdapter > does not default missing usage to 0",
+        "HermesAdapter > handles partial output (no end event) as failure"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "R2-F06",
+      "phase": "P2-R3",
+      "severity": "HIGH",
+      "root_cause": "No MCP tool exposed progress events, delegation tree, state transitions, or cost summary. The only observable signal was polling claude_status for terminal state. Tool count was 7.",
+      "correction": "New claude_progress MCP tool (8th tool) registered via registerProgressTool(). Returns: task details, children array with trace/status/objective/mode/summary/cost, progress_events, state_transitions, redacted logs, and cost summary (claude_cost, hermes_cost, total_cost). Project authorization enforced.",
+      "files_modified": [
+        "src/tools/claude-progress.tool.ts",
+        "src/register-tools.ts",
+        "tests/integration/server.test.ts"
+      ],
+      "regression_tests": [
+        "Integration: MCP Server > tool discovery returns exactly 8 tools sorted alphabetically",
+        "Production E2E: delegation through MCP > claude_progress returns full parent+child tree"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "claude_progress returns point-in-time snapshot only; no streaming/push"
+      ]
+    },
+    {
+      "finding_id": "R2-F07",
+      "phase": "P2-R3",
+      "severity": "HIGH",
+      "root_cause": "DelegationManager did not verify parent task was in RUNNING state before delegation. trace_id was passed by the caller instead of read from the parent task record. No limit on children per parent. No test verified cancellation propagation.",
+      "correction": "DelegationManager.delegate() verifies parent.status === RUNNING before proceeding. trace_id read from parent.trace_id (stored in DB), not caller-supplied. MAX_CHILDREN_PER_PARENT = 5 enforced via getChildTasks() count check. Production E2E test verifies cancellation propagation through the MCP layer.",
+      "files_modified": [
+        "src/delegation.ts",
+        "tests/integration/production-e2e.test.ts"
+      ],
+      "regression_tests": [
+        "Production E2E: delegation through MCP > cancellation propagates to children",
+        "Production E2E: delegation through MCP > parent-child trace_id equality through full chain",
+        "DelegationManager > enforces max delegation depth",
+        "DelegationManager > rejects project mismatch",
+        "DelegationManager > rejects when parent task not found"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "MAX_CHILDREN_PER_PARENT is a compile-time constant; changing requires code edit",
+        "Cancellation propagation relies on timeout mechanism; no explicit child cancel-on-parent-cancel"
       ]
     }
   ]

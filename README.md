@@ -45,6 +45,7 @@ Copy `.env.example` to `.env` and adjust:
 | `claude_cancel` | Cancel a running or queued task |
 | `claude_logs` | Retrieve paginated execution logs |
 | `claude_files` | List/read artifacts in runtime directory |
+| `claude_progress` | Get task tree with children, events, transitions, cost |
 
 ## Testing
 
@@ -78,4 +79,4 @@ tests/
 
 ## Current Phase
 
-P1 — Local MCP Bridge. Mock execution only. Claude/Hermes execution runners and remote connectivity are planned for P2+.
+P2-R3 — Production Delegation + E2E Validation. 8 MCP tools, 166 tests, mock + claude + hermes execution modes. Live execution gated behind `LIVE_EXECUTION_ENABLED=true` + `MCP_AUTH_TOKEN`.

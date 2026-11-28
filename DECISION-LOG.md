@@ -177,3 +177,43 @@ Alternative (throw on spawn error) was rejected: callers (ClaudeAdapter, HermesA
 Alternative (embed events in tasks row as JSON array) was rejected: requires read-modify-write cycles and loses ordering guarantees under concurrent writes.
 `parent_task_id` column in `progress_events` enables a single query to retrieve the full event stream for a parent task and all its children (`getProgress(taskId, includeChildren=true)`).
 Alternative (join via tasks table on query) was more complex and slower; denormalized `parent_task_id` column is set at insert time from the task row.
+
+## DECISION-036: Internal REST Endpoints for Delegation [P2-R3 / R2-F01]
+Claude Code subprocesses need a way to delegate work to Hermes during execution. Direct MCP tool calls from a subprocess are impractical (would require a separate MCP client connection per subprocess).
+Internal REST endpoints (`/internal/delegate`, `/internal/task/:taskId`, `/internal/task/:taskId/cancel`) added to the Express app alongside the MCP endpoint.
+Alternative (MCP resource or tool for delegation) was rejected: the subprocess is a CLI process with curl access but no MCP client library.
+Alternative (Unix socket) was rejected as over-engineering; localhost HTTP is sufficient for the same-machine model.
+All internal endpoints share the bearer token authentication gate with the MCP endpoint.
+
+## DECISION-037: Delegation Interface in Claude System Prompt [P2-R3 / R2-F01]
+`ClaudeAdapter.buildArgs()` appends a structured `Hermes Delegation Interface` section to the system prompt containing curl commands for delegate/status/cancel.
+Alternative (separate delegation config file) was rejected: the prompt is the natural place for Claude Code to discover available capabilities.
+The prompt includes the parent_task_id, auth headers, and correct port, so Claude Code can delegate without additional configuration.
+
+## DECISION-038: Direct Hermes Blocked via MCP [P2-R3 / R2-F01]
+`claude_task` tool rejects `execution_mode: "hermes"` with an explicit error message. Hermes is only available through the DelegationManager invoked by Claude Code.
+Rationale: Hermes tasks must be orchestrated by Claude (which validates results, handles corrections, and maintains trace_id integrity). Direct Hermes access would bypass these safeguards.
+Alternative (allow direct Hermes with a flag) was considered but deferred: the two-tier model is safer for the initial deployment.
+
+## DECISION-039: Startup Requires Auth Token for Live Execution [P2-R3 / R2-F02]
+`main()` exits with FATAL error if `LIVE_EXECUTION_ENABLED=true` and `MCP_AUTH_TOKEN` is unset.
+Rationale: live execution without authentication would expose an unprotected surface for creating tasks that consume real API tokens.
+Alternative (default to a random token) was rejected: operators should explicitly set a known token for reproducibility.
+
+## DECISION-040: Parent RUNNING Guard on Delegation [P2-R3 / R2-F07]
+`DelegationManager.delegate()` requires `parent.status === RUNNING`. A parent that is CANCELLED, INTERRUPTED, or COMPLETED cannot spawn new children.
+Rationale: prevents orphaned children created after a parent has already terminated. The RUNNING check is a simple guard that eliminates an entire class of inconsistent-state bugs.
+
+## DECISION-041: Stored trace_id on Delegation [P2-R3 / R2-F07]
+Child tasks inherit `trace_id` from `parent.trace_id` (read from DB), not from the caller-supplied `request.trace_id`.
+Rationale: prevents trace spoofing where a caller could associate a child with a different trace. The DB-stored value is the authoritative source of the trace context.
+
+## DECISION-042: MAX_CHILDREN_PER_PARENT = 5 [P2-R3 / R2-F07]
+Maximum 5 children per parent task. Enforced by counting existing children before delegation.
+Alternative (unlimited) was rejected: unbounded fan-out could exhaust concurrency slots and make progress tracking unwieldy.
+Alternative (configurable) deferred to P3: hardcoded limit is safer until live behavior is observed.
+
+## DECISION-043: claude_progress MCP Tool [P2-R3 / R2-F06]
+New 8th MCP tool returning the full task tree: children, progress events, state transitions, logs, and cost summary.
+Alternative (extend claude_result) was rejected: claude_result returns the execution result; progress is a separate concern with different data shape and use cases.
+Alternative (separate tools for each data type) was rejected as fragmented: a single progress tool with a comprehensive response is easier for callers to discover and use.

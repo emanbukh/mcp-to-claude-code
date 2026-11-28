@@ -16,18 +16,21 @@ An MCP server that enables ChatGPT to interact with Claude Code and Hermes throu
 - Runtime data: ./runtime/
 
 ## Current State
-- Phase: P2-R2 — Auth Lockdown + Delegation + Contract + Lifecycle (complete; live test pending owner approval)
+- Phase: P2-R3 — Production Delegation + E2E Validation (complete; live test pending owner approval)
 - Port: 3000 (configurable via MCP_PORT)
-- Execution modes: mock, claude, hermes (active); script (rejected before creation, deferred)
-- Tests: 155 passing; 17 test files; 0 failures; $0 cost
+- Execution modes: mock, claude (MCP-accessible); hermes (delegation-only); script (rejected before creation, deferred)
+- Tests: 166 passing; 18 test files; 0 failures; $0 cost
+- MCP Tools: 8 (claude_health, claude_task, claude_status, claude_result, claude_cancel, claude_logs, claude_files, claude_progress)
 - P1 findings F-001–F-008 corrected (R2)
 - R2 findings R2-001–R2-006 corrected (R3)
 - P2 findings R3-001–R3-004 corrected: project auth boundary, subprocess isolation, fingerprint idempotency, protocol persistence
 - P2-B: ClaudeAdapter, HermesAdapter, SubprocessRunner, adapter wiring, CLAUDE.md, Hermes profile proposal
 - P2-R2 findings P2-F01–P2-F07 corrected: bearer token auth, live execution gate, delegation manager, strict output validation, workspace isolation, full contract prompt, spawn error handling, progress events
+- P2-R3 findings R2-F01–R2-F07 corrected: delegation wiring in index.ts, internal REST endpoints, startup auth enforcement, Hermes profile check, production E2E tests, output validation hardening, claude_progress tool, parent RUNNING guard, stored trace_id, max 5 children, cancellation propagation
 - P2-C: live test plan prepared (docs/P2-LIVE-TEST-PLAN.md), awaiting owner approval
 - Protocol: version 1.0 enforced; unsupported versions rejected
-- DelegationManager: parent-child tracking, MAX_DELEGATION_DEPTH=1, progress event stream, cost summary aggregation
-- Live execution: gated behind LIVE_EXECUTION_ENABLED=true + MCP_AUTH_TOKEN (optional)
+- DelegationManager: parent-child tracking, MAX_DELEGATION_DEPTH=1, MAX_CHILDREN_PER_PARENT=5, progress event stream, cost summary aggregation, parent RUNNING guard, stored trace_id
+- Live execution: gated behind LIVE_EXECUTION_ENABLED=true + MCP_AUTH_TOKEN (required together)
+- Internal delegation API: /internal/delegate, /internal/task/:taskId, /internal/task/:taskId/cancel (bearer-token protected)
 - Known limitations: live runners not tested with real binaries; Hermes profile not created; no remote connectivity; no mission tools; delegation tested with mocks only
-- Next phase: P3 — Mission Tools (after P2-C approval and live test execution)
+- Next phase: P2-C (live test execution) then P3 — Mission Tools

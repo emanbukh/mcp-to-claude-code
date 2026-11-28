@@ -28,15 +28,16 @@ ChatGPT (remote client)
     | McpServer.tool() handlers
     |
 +---v-----------------------------------------------+
-| MCP Tool Layer (7 tools)                           |
+| MCP Tool Layer (8 tools)                           |
 |                                                    |
-|  claude_health  ── execFile --version / status     |
-|  claude_task    ── TaskStore.create + Runner.exec  |
-|  claude_status  ── TaskStore.getTask               |
-|  claude_result  ── TaskStore.getTask (full)        |
-|  claude_cancel  ── TaskRunner.cancel               |
-|  claude_logs    ── TaskStore.getLogs + redact       |
-|  claude_files   ── fs.readdir/readFile + validate  |
+|  claude_health   ── execFile --version / status    |
+|  claude_task     ── TaskStore.create + Runner.exec |
+|  claude_status   ── TaskStore.getTask              |
+|  claude_result   ── TaskStore.getTask (full)       |
+|  claude_cancel   ── TaskRunner.cancel              |
+|  claude_logs     ── TaskStore.getLogs + redact      |
+|  claude_files    ── fs.readdir/readFile + validate |
+|  claude_progress ── Task tree + events + cost      |
 +---+-----------------------------------------------+
     |
 +---v-----------------------------------------------+
@@ -265,6 +266,46 @@ TaskRunner (on completion)
     │
     ▼
 ChatGPT GET /mcp (claude_result) → structured result
+```
+
+### Internal Delegation API (P2-R3 / R2-F01)
+
+Claude Code subprocesses delegate to Hermes via internal REST endpoints:
+
+```
+Claude Code Subprocess (during execution)
+    │
+    ├── POST /internal/delegate
+    │       { parent_task_id, objective, instructions, timeout }
+    │       → DelegationManager.delegate()
+    │       → creates child Hermes task
+    │       → executeChild() fire-and-forget
+    │       ← { task_id, trace_id, status, created }
+    │
+    ├── GET /internal/task/:childTaskId
+    │       → TaskStore.getTask()
+    │       ← { task_id, status, summary, result, usage_cost_usd }
+    │
+    └── POST /internal/task/:childTaskId/cancel
+            → TaskRunner.cancel()
+            ← { cancelled: true }
+```
+
+All internal endpoints require bearer token authentication (same `MCP_AUTH_TOKEN`).
+
+### Progress Observation (P2-R3 / R2-F06)
+
+`claude_progress` MCP tool returns the full task tree:
+
+```
+claude_progress(task_id)
+    │
+    ├── task details (status, objective, summary, result, errors)
+    ├── children[] (task_id, trace_id, status, objective, mode, summary, cost)
+    ├── progress_events[] (task_id, event_type, detail, timestamp)
+    ├── state_transitions[] (from, to, reason, timestamp)
+    ├── logs[] (level, message [redacted], timestamp)
+    └── cost { claude_cost, hermes_cost, total_cost }
 ```
 
 ## Technology Stack

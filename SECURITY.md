@@ -148,6 +148,44 @@ External execution agents are confined to project-scoped workspace directories.
 - `HermesAdapter`: passes `--in <workspaceDir>` to Hermes, confining its working directory
 - Consequence: agents cannot access the runtime database, artifacts from other projects, or the broader filesystem
 
+### Internal Delegation API (R2-F01)
+
+Claude Code subprocesses delegate work to Hermes via internal REST endpoints on the same server.
+
+- `POST /internal/delegate`: Creates a child Hermes task linked to the parent Claude task
+- `GET /internal/task/:taskId`: Retrieves child task status and result
+- `POST /internal/task/:taskId/cancel`: Cancels a running child task
+- All internal endpoints require bearer token authentication when `MCP_AUTH_TOKEN` is set
+- Parent task RUNNING status verified before delegation
+- Project authorization checked on every internal request
+- Consequence: only an authenticated Claude Code subprocess can invoke delegation
+
+### Delegation Hardening (R2-F07)
+
+Delegation operations are bounded by multiple guards:
+
+- **Parent RUNNING guard:** `DelegationManager.delegate()` requires `parent.status === RUNNING`; non-running parents cannot spawn children
+- **Stored trace_id:** Child tasks inherit `trace_id` from the parent's DB record, not from caller-supplied values; prevents trace spoofing
+- **Max children per parent:** `MAX_CHILDREN_PER_PARENT = 5` prevents unbounded fan-out from a single parent task
+- **Max delegation depth:** `MAX_DELEGATION_DEPTH = 1` prevents recursive chains (unchanged from P2-R2)
+- **Live execution gate on delegation:** `auth.isLiveExecutionAllowed("hermes")` checked before child creation
+
+### Direct Hermes Execution Blocked (R2-F01)
+
+Hermes execution mode is only available through the DelegationManager (invoked by Claude Code).
+
+- `claude_task` tool rejects `execution_mode: "hermes"` with `"Direct Hermes execution not permitted"`
+- Hermes tasks can only be created via `POST /internal/delegate` from an authenticated Claude Code subprocess
+- Consequence: all Hermes work is orchestrated by Claude; external callers cannot bypass the orchestration layer
+
+### Progress Observability (R2-F06)
+
+The `claude_progress` MCP tool exposes the full task tree including delegation lifecycle.
+
+- Returns: children array, progress_events, state_transitions, redacted logs, cost summary
+- Project authorization enforced: unregistered projects receive `isError: true`
+- All log entries are redacted via `redactSecrets()` before exposure
+
 ## Not Yet Implemented (Deferred)
 
 ### P2+
@@ -163,7 +201,7 @@ External execution agents are confined to project-scoped workspace directories.
 - Credential revocation capability
 - Connection health monitoring
 
-## Security Testing Evidence (P2-R2 — 155 tests)
+## Security Testing Evidence (P2-R3 — 166 tests)
 
 | Test | File | Result |
 |------|------|--------|
@@ -220,8 +258,16 @@ External execution agents are confined to project-scoped workspace directories.
 | Spawn error handled gracefully (P2-F06) | tests/unit/subprocess-runner.test.ts | PASS — exitCode:null |
 | Termination confirmed on kill (P2-F06) | tests/unit/subprocess-runner.test.ts | PASS — terminationConfirmed:true |
 | Delegation chain E2E: submit->delegate->verify (P2-F02/F07) | tests/integration/collaboration.test.ts | PASS — EXECUTION_COMPLETED |
+| Production E2E: full chain via MCP (R2-F01/F04) | tests/integration/production-e2e.test.ts | PASS — EXECUTION_COMPLETED |
+| Production E2E: cancellation propagates to children (R2-F07) | tests/integration/production-e2e.test.ts | PASS — parent INTERRUPTED |
+| Production E2E: trace_id equality parent-child (R2-F07) | tests/integration/production-e2e.test.ts | PASS — trace_id match |
+| Production E2E: unauthorized project rejected (R2-F01) | tests/integration/production-e2e.test.ts | PASS — isError: true |
+| Production E2E: direct hermes mode rejected (R2-F01) | tests/integration/production-e2e.test.ts | PASS — isError: true |
+| Production E2E: claude_progress tree (R2-F06) | tests/integration/production-e2e.test.ts | PASS — 2 children, cost |
+| Production E2E: live exec gate (R2-F02) | tests/integration/production-e2e.test.ts | PASS — isError: true |
+| HTTP E2E: 8 tools, auth, hermes blocked, progress (R2-F01/F06) | /tmp/p2r3-http-e2e-output.txt | PASS — all 9 assertions |
 
-## Mandatory Gates (P2-R2 Status)
+## Mandatory Gates (P2-R3 Status)
 
 | Gate | Status |
 |------|--------|
@@ -239,4 +285,12 @@ External execution agents are confined to project-scoped workspace directories.
 | Live execution disabled by default | PASS (P2-F01) |
 | Delegation depth limit enforced | PASS (P2-F02) |
 | Workspace isolation for subprocesses | PASS (P2-F04) |
+| Internal delegation endpoints auth-protected | PASS (R2-F01) |
+| Direct Hermes execution blocked via MCP | PASS (R2-F01) |
+| Parent RUNNING guard on delegation | PASS (R2-F07) |
+| Stored trace_id (not caller-supplied) | PASS (R2-F07) |
+| Max children per parent enforced (5) | PASS (R2-F07) |
+| Startup refuses live exec without auth token | PASS (R2-F02) |
+| Hermes profile existence check | PASS (R2-F03) |
+| Progress tool auth-gated | PASS (R2-F06) |
 | Original source integrity | N/A (ASP not connected in P1/P2) |
