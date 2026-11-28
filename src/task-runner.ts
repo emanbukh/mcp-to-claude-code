@@ -517,6 +517,10 @@ export class TaskRunner {
     return this.activeParents + this.activeChildren;
   }
 
+  hasRunner(mode: string): boolean {
+    return this.runners.has(mode);
+  }
+
   /**
    * Checks if a task is a child of a currently active (running) task.
    * Used by DelegationManager to allow child tasks to bypass concurrency limits.

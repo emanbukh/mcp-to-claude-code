@@ -3,6 +3,7 @@ import { z } from "zod";
 import { TaskStore } from "../task-store.js";
 import { TaskRunner } from "../task-runner.js";
 import { ProjectAuth } from "../auth.js";
+import { TaskStatus } from "../schemas.js";
 
 export function registerTaskTool(
   server: McpServer,
@@ -115,9 +116,17 @@ export function registerTaskTool(
         // Only execute if this is a newly created task
         if (created) {
           store.appendLog(task.task_id, "info", "Task created via claude_task tool");
-          runner.execute(task.task_id).catch(() => {
-            // Errors are stored in the task record by the runner
-          });
+
+          if (params.execution_mode === "claude" && !runner.hasRunner("claude")) {
+            // No local Claude runner available — queue for node runners
+            // Node runners poll via /internal/node/poll
+            store.updateStatus(task.task_id, TaskStatus.QUEUED);
+            store.appendLog(task.task_id, "info", "Queued for node runner execution");
+          } else {
+            runner.execute(task.task_id).catch(() => {
+              // Errors are stored in the task record by the runner
+            });
+          }
         }
 
         const response = {

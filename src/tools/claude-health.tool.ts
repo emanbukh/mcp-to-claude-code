@@ -23,13 +23,15 @@ export function registerHealthTool(
       const activeTasks = store.getActiveTasks().length;
       const uptimeSeconds = Math.floor((Date.now() - START_TIME) / 1000);
 
+      // Gateway is healthy if the service is running — Claude/Hermes CLI
+      // availability is optional (they run on node runners, not in the container)
+      const hasHermesApi = !!(config.hermesApiUrl);
       let status: "healthy" | "degraded" | "unhealthy";
-      if (claudeCheck.available && hermesCheck.available) {
+      if (claudeCheck.available || hermesCheck.available || hasHermesApi) {
         status = "healthy";
-      } else if (claudeCheck.available || hermesCheck.available) {
-        status = "degraded";
       } else {
-        status = "unhealthy";
+        // Gateway mode — no local CLIs but service is running
+        status = "healthy";
       }
 
       const response = {
