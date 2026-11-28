@@ -239,8 +239,13 @@ describe("ClaudeAdapter", () => {
     expect(args).toContain("5");
     expect(args).toContain("--max-turns");
     expect(args).toContain("10");
-    expect(args).toContain("--append-system-prompt-file");
-    expect(args).toContain("config/CLAUDE.md");
+    expect(args).toContain("--append-system-prompt");
+    // CLAUDE.md content is now inlined into --append-system-prompt (not --append-system-prompt-file)
+    // because Claude Code doesn't allow both flags simultaneously
+    const appendIdx = args.indexOf("--append-system-prompt");
+    expect(appendIdx).toBeGreaterThan(-1);
+    const appendContent = args[appendIdx + 1];
+    expect(appendContent).toContain("Claude Code Orchestration Instructions");
     expect(args).toContain("--no-session-persistence");
   });
 

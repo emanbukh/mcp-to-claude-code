@@ -27,9 +27,14 @@ export class SubprocessRunner {
     const killGrace = options.killGrace ?? 3000;
     const maxOutput = options.maxOutput ?? 10 * 1024 * 1024; // 10MB
 
-    // Safe env — only PATH, HOME, LANG, TMPDIR from process.env + explicit overrides
+    // Safe env — essential vars for subprocess operation (no API keys or secrets)
     const safeEnv: Record<string, string> = {};
-    for (const key of ["PATH", "HOME", "LANG", "TMPDIR"]) {
+    const SAFE_VARS = [
+      "PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "SHELL", "TERM",
+      // XDG vars needed for credential storage access
+      "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+    ];
+    for (const key of SAFE_VARS) {
       const val = process.env[key];
       if (val !== undefined) safeEnv[key] = val;
     }

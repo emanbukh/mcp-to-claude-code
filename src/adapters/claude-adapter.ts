@@ -145,9 +145,16 @@ export class ClaudeAdapter {
     if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));
     if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
 
-    // Load CLAUDE.md if configured
+    // Build a single appended system prompt combining CLAUDE.md content and delegation interface
+    // Claude Code does not allow both --append-system-prompt and --append-system-prompt-file
+    const appendParts: string[] = [];
+
+    // Load CLAUDE.md content if configured
     if (this.config.claudeMdPath) {
-      args.push("--append-system-prompt-file", this.config.claudeMdPath);
+      try {
+        const claudeMd = fs.readFileSync(this.config.claudeMdPath, "utf-8");
+        appendParts.push(claudeMd);
+      } catch { /* CLAUDE.md not found — skip */ }
     }
 
     // Workspace isolation
@@ -159,7 +166,6 @@ export class ClaudeAdapter {
 
     // Delegation interface — tell Claude Code how to delegate to Hermes
     if (this.config.port) {
-      // Generate a task-scoped delegation token if delegation manager is available
       let delegationToken: string | undefined;
       if (this.config.delegationManager) {
         try {
@@ -168,33 +174,29 @@ export class ClaudeAdapter {
       }
 
       const authHeader = delegationToken
-        ? `  -H "X-Delegation-Token: ${delegationToken}" \\`
-        : (this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}" \\` : '');
+        ? `-H "X-Delegation-Token: ${delegationToken}"`
+        : (this.config.authToken ? `-H "Authorization: Bearer ${this.config.authToken}"` : '');
 
-      const authHeaderGet = delegationToken
-        ? `  -H "X-Delegation-Token: ${delegationToken}"`
-        : (this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}"` : '');
-
-      const delegationPrompt = [
-        `\n## Hermes Delegation Interface`,
+      appendParts.push([
+        `## Hermes Delegation Interface`,
         `To delegate work to Hermes, use curl from your Bash tool:`,
         ``,
         `### Delegate task:`,
         `curl -s -X POST http://127.0.0.1:${this.config.port}/internal/delegate \\`,
         `  -H "Content-Type: application/json" \\`,
-        authHeader,
-        `  -d '{"parent_task_id":"${task.task_id}","objective":"...","instructions":"...","timeout":60}'`,
+        authHeader ? `  ${authHeader} \\` : '',
+        `  -d '{"objective":"<describe what hermes should do>","instructions":"<detailed instructions>","timeout":60}'`,
         ``,
-        `### Check child status:`,
-        `curl -s http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID \\`,
-        authHeaderGet,
+        `### Check child status/result:`,
+        `curl -s http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID ${authHeader ? `\\\n  ${authHeader}` : ''}`,
         ``,
         `### Cancel child:`,
-        `curl -s -X POST http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID/cancel \\`,
-        authHeaderGet,
-      ].filter(Boolean).join("\n");
+        `curl -s -X POST http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID/cancel ${authHeader ? `\\\n  ${authHeader}` : ''}`,
+      ].filter(Boolean).join("\n"));
+    }
 
-      args.push("--append-system-prompt", delegationPrompt);
+    if (appendParts.length > 0) {
+      args.push("--append-system-prompt", appendParts.join("\n\n"));
     }
 
     return args;
