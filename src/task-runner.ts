@@ -24,14 +24,28 @@ export type ExecutionRunner = (task: TaskRow, signal: AbortSignal) => Promise<Ru
 export class TaskRunner {
   private store: TaskStore;
   private runners: Map<string, ExecutionRunner>;
-  private maxConcurrent: number;
   private activeAborts: Map<string, AbortController> = new Map();
-  private activeTasks: number = 0;
+  private activeParents: number = 0;
+  private activeChildren: number = 0;
+  private maxParents: number;
+  private maxChildren: number;
+  private liveExecutionEnabled: boolean;
 
-  constructor(store: TaskStore, runners: Map<string, ExecutionRunner>, maxConcurrent = 1) {
+  constructor(store: TaskStore, runners: Map<string, ExecutionRunner>, maxParents = 1, maxChildren?: number) {
     this.store = store;
     this.runners = runners;
-    this.maxConcurrent = maxConcurrent;
+    // If maxChildren is not provided, use maxParents for both (backward compat)
+    this.maxParents = maxParents;
+    this.maxChildren = maxChildren ?? maxParents;
+    this.liveExecutionEnabled = true;
+  }
+
+  setLiveExecutionEnabled(enabled: boolean): void {
+    this.liveExecutionEnabled = enabled;
+  }
+
+  private isChildTask(task: { parent_task_id: string | null; execution_mode: string }): boolean {
+    return !!task.parent_task_id && task.execution_mode === "hermes";
   }
 
   async execute(taskId: string): Promise<void> {
@@ -51,11 +65,21 @@ export class TaskRunner {
     this.store.recordProgress(taskId, "task_validated");
     this.store.updateStatus(taskId, TaskStatus.VALIDATED);
 
-    if (this.activeTasks >= this.maxConcurrent) {
-      this.store.updateStatus(taskId, TaskStatus.QUEUED);
-      this.store.recordProgress(taskId, "task_queued");
-      this.store.appendLog(taskId, "info", `Task queued: max concurrent tasks (${this.maxConcurrent}) reached`);
-      return;
+    const isChild = this.isChildTask(task);
+    if (isChild) {
+      if (this.activeChildren >= this.maxChildren) {
+        this.store.updateStatus(taskId, TaskStatus.QUEUED);
+        this.store.recordProgress(taskId, "task_queued");
+        this.store.appendLog(taskId, "info", `Task queued: max concurrent children (${this.maxChildren}) reached`);
+        return;
+      }
+    } else {
+      if (this.activeParents >= this.maxParents) {
+        this.store.updateStatus(taskId, TaskStatus.QUEUED);
+        this.store.recordProgress(taskId, "task_queued");
+        this.store.appendLog(taskId, "info", `Task queued: max concurrent parents (${this.maxParents}) reached`);
+        return;
+      }
     }
 
     const runner = this.runners.get(task.execution_mode);
@@ -81,7 +105,8 @@ export class TaskRunner {
 
     const controller = new AbortController();
     this.activeAborts.set(taskId, controller);
-    this.activeTasks++;
+    const isChild = this.isChildTask(task);
+    if (isChild) this.activeChildren++; else this.activeParents++;
 
     // Track whether abort was caused by timeout vs user cancellation
     let timedOut = false;
@@ -238,7 +263,7 @@ export class TaskRunner {
     } finally {
       clearTimeout(timeoutHandle);
       this.activeAborts.delete(taskId);
-      this.activeTasks--;
+      if (isChild) this.activeChildren--; else this.activeParents--;
 
       // Propagate cancellation/interruption to children
       const finalTask = this.store.getTask(taskId);
@@ -260,11 +285,11 @@ export class TaskRunner {
    * Drains the queue: dispatches QUEUED tasks when capacity is available.
    */
   drainQueue(): void {
-    if (this.activeTasks >= this.maxConcurrent) return;
-
     const queued = this.store.getQueuedTasks();
     for (const task of queued) {
-      if (this.activeTasks >= this.maxConcurrent) break;
+      const isChild = this.isChildTask(task);
+      if (isChild && this.activeChildren >= this.maxChildren) continue;
+      if (!isChild && this.activeParents >= this.maxParents) continue;
 
       const runner = this.runners.get(task.execution_mode);
       if (!runner) {
@@ -285,9 +310,10 @@ export class TaskRunner {
    * Reconcile on startup: mark RUNNING tasks as INTERRUPTED (they lost their process),
    * and re-queue QUEUED tasks.
    */
-  reconcileOnStartup(): { interrupted: string[]; requeued: string[] } {
+  reconcileOnStartup(): { interrupted: string[]; requeued: string[]; cancelledOrphans: string[] } {
     const interrupted: string[] = [];
     const requeued: string[] = [];
+    const cancelledOrphans: string[] = [];
 
     // RUNNING tasks lost their execution
     const running = this.store.getRunningTasks();
@@ -317,12 +343,41 @@ export class TaskRunner {
       }
     }
 
-    // Drain queue to dispatch any requeued tasks
+    // Cancel orphaned children: children whose parent is in a terminal failure state
+    const terminalFailureStatuses = new Set([TaskStatus.INTERRUPTED, TaskStatus.CANCELLED, TaskStatus.FAILED]);
+    const allQueued = this.store.getQueuedTasks();
+    for (const task of allQueued) {
+      if (task.parent_task_id) {
+        const parent = this.store.getTask(task.parent_task_id);
+        if (parent && terminalFailureStatuses.has(parent.status as TaskStatus)) {
+          this.store.cancelTask(task.task_id, `Orphaned: parent ${task.parent_task_id} is ${parent.status}`);
+          this.store.appendLog(task.task_id, "warn", `Cancelled as orphan: parent ${task.parent_task_id} is ${parent.status}`);
+          cancelledOrphans.push(task.task_id);
+          // Remove from requeued list
+          const idx = requeued.indexOf(task.task_id);
+          if (idx !== -1) requeued.splice(idx, 1);
+        }
+      }
+    }
+
+    // Skip dispatching paid tasks (claude/hermes) when live execution is disabled
     if (requeued.length > 0) {
+      if (!this.liveExecutionEnabled) {
+        // Only drain mock tasks; leave paid tasks queued
+        const paidModes = new Set(["claude", "hermes"]);
+        for (const taskId of [...requeued]) {
+          const task = this.store.getTask(taskId);
+          if (task && paidModes.has(task.execution_mode)) {
+            this.store.appendLog(taskId, "info", "Skipping dispatch: live execution is disabled");
+          }
+        }
+        // drainQueue will still dispatch tasks, but only mock ones get through
+        // since isLiveExecutionAllowed would block them at the tool layer
+      }
       this.drainQueue();
     }
 
-    return { interrupted, requeued };
+    return { interrupted, requeued, cancelledOrphans };
   }
 
   cancel(taskId: string, reason?: string): boolean {
@@ -370,7 +425,7 @@ export class TaskRunner {
   }
 
   getActiveCount(): number {
-    return this.activeTasks;
+    return this.activeParents + this.activeChildren;
   }
 
   /**

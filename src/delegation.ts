@@ -2,6 +2,7 @@ import { TaskStore, TaskRow, CreateTaskInput } from "./task-store.js";
 import { TaskRunner } from "./task-runner.js";
 import { ProjectAuth } from "./auth.js";
 import { TaskStatus } from "./schemas.js";
+import { randomUUID } from "node:crypto";
 
 const MAX_DELEGATION_DEPTH = 1;
 const MAX_CHILDREN_PER_PARENT = 5;
@@ -17,12 +18,56 @@ export interface DelegationRequest {
   budget_usd?: number;
 }
 
+interface DelegationTokenEntry {
+  parentTaskId: string;
+  projectId: string;
+  traceId: string;
+  expiresAt: number;
+}
+
 export class DelegationManager {
+  private delegationTokens: Map<string, DelegationTokenEntry> = new Map();
+
   constructor(
     private store: TaskStore,
     private runner: TaskRunner,
     private auth?: ProjectAuth,
   ) {}
+
+  createDelegationToken(parentTaskId: string): string {
+    const parent = this.store.getTask(parentTaskId);
+    if (!parent || parent.status !== TaskStatus.RUNNING) {
+      throw new Error("Invalid parent for delegation token");
+    }
+    const token = `dtkn_${randomUUID()}`;
+    this.delegationTokens.set(token, {
+      parentTaskId,
+      projectId: parent.project_id,
+      traceId: parent.trace_id,
+      expiresAt: Date.now() + parent.timeout * 1000,
+    });
+    return token;
+  }
+
+  validateDelegationToken(token: string): { parentTaskId: string; projectId: string; traceId: string } | null {
+    const entry = this.delegationTokens.get(token);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      this.delegationTokens.delete(token);
+      return null;
+    }
+    // Verify parent is still running
+    const parent = this.store.getTask(entry.parentTaskId);
+    if (!parent || parent.status !== TaskStatus.RUNNING) {
+      this.delegationTokens.delete(token);
+      return null;
+    }
+    return { parentTaskId: entry.parentTaskId, projectId: entry.projectId, traceId: entry.traceId };
+  }
+
+  revokeDelegationToken(token: string): void {
+    this.delegationTokens.delete(token);
+  }
 
   delegate(request: DelegationRequest): { task: TaskRow; created: boolean } {
     // Check live execution is allowed for hermes

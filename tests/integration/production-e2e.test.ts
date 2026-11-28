@@ -421,6 +421,65 @@ describe("Production E2E: delegation through MCP", () => {
     expect(progress.cost.total_cost).toBeGreaterThan(0);
   });
 
+  it("claude_progress shows delegation_requested and delegation_completed events", async () => {
+    const orchestratorRunner: ExecutionRunner = async (task, _signal) => {
+      const child = delegation.delegate({
+        parent_task_id: task.task_id,
+        project_id: task.project_id,
+        trace_id: task.trace_id,
+        objective: "Progress event test child",
+        instructions: "Verify events",
+        timeout: 15,
+      });
+      await delegation.executeChild(child.task.task_id);
+      return {
+        success: true,
+        summary: "Progress event test done",
+        result: { child_id: child.task.task_id },
+        usage: { cost_usd: 0.001 },
+      };
+    };
+
+    setupStack(orchestratorRunner);
+    await connectClient();
+
+    const createResult = await client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "iucos",
+        objective: "Delegation progress events",
+        instructions: "test progress events",
+        execution_mode: "claude",
+        timeout: 30,
+      },
+    });
+    const created = parseResult(createResult) as { task_id: string };
+
+    await new Promise((r) => setTimeout(r, 3000));
+
+    const progressResp = await client.callTool({
+      name: "claude_progress",
+      arguments: { task_id: created.task_id },
+    });
+    const progress = parseResult(progressResp) as {
+      status: string;
+      progress_events: Array<{ event_type: string; detail: string | null }>;
+      children: Array<{ task_id: string; status: string }>;
+    };
+
+    expect(progress.status).toBe("EXECUTION_COMPLETED");
+
+    // Verify delegation progress events are present
+    const eventTypes = progress.progress_events.map((e) => e.event_type);
+    expect(eventTypes).toContain("delegation_requested");
+    expect(eventTypes).toContain("delegation_started");
+    expect(eventTypes).toContain("delegation_completed");
+
+    // Children should show completion
+    expect(progress.children.length).toBeGreaterThan(0);
+    expect(progress.children[0].status).toBe("EXECUTION_COMPLETED");
+  });
+
   it("live execution disabled rejects claude mode via MCP", async () => {
     // Create separate auth with live exec disabled
     const restrictedAuth = new ProjectAuth(db, "test-token", false);

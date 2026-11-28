@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { SubprocessRunner } from "../subprocess-runner.js";
 import type { RunnerResult, ExecutionRunner } from "../task-runner.js";
@@ -116,12 +116,15 @@ export class HermesAdapter {
     };
   }
 
-  private buildArgs(task: TaskRow): string[] {
+  buildArgs(task: TaskRow): string[] {
     const args = ["chat", "-q", task.instructions, "--oneshot", "--format", "stream-json"];
     if (this.config.model) args.push("--model", this.config.model);
     if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
     if (task.timeout) args.push("--run-budget", String(task.timeout));
-    if (this.config.workspaceDir) args.push("--in", this.config.workspaceDir);
+    if (this.config.workspaceDir) {
+      mkdirSync(this.config.workspaceDir, { recursive: true });
+      args.push("--in", this.config.workspaceDir);
+    }
     return args;
   }
 

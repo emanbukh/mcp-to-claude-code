@@ -4,6 +4,8 @@ import { initDatabase } from "../../src/db.js";
 import { TaskStore } from "../../src/task-store.js";
 import { TaskRunner, ExecutionRunner } from "../../src/task-runner.js";
 import { TaskStatus } from "../../src/schemas.js";
+import { DelegationManager } from "../../src/delegation.js";
+import { ProjectAuth } from "../../src/auth.js";
 import { mockRunner, createSlowMockRunner, createNonCooperativeRunner } from "../../src/mock-runner.js";
 
 function createMemoryStore(): { db: Database.Database; store: TaskStore } {
@@ -520,5 +522,115 @@ describe("TaskRunner", () => {
     const events = store.getProgress(task.task_id);
     const eventTypes = events.map(e => e.event_type);
     expect(eventTypes).toContain("execution_failed");
+  });
+
+  // P1: Separate parent/child scheduling — no deadlock with maxParents=1, maxChildren=1
+  it("parent and child can run concurrently with maxParents=1 maxChildren=1", async () => {
+    const auth = new ProjectAuth(db, null, true);
+    auth.registerProject({ project_id: "proj-p1", name: "P1", owner: "test" });
+
+    const runners = new Map<string, ExecutionRunner>();
+    const runner = new TaskRunner(store, runners, 1, 1); // maxParents=1, maxChildren=1
+    const delegation = new DelegationManager(store, runner, auth);
+
+    // Claude orchestrator delegates to hermes
+    const orchestratorRunner: ExecutionRunner = async (task, _signal) => {
+      const child = delegation.delegate({
+        parent_task_id: task.task_id,
+        project_id: task.project_id,
+        trace_id: task.trace_id,
+        objective: "Child hermes work",
+        instructions: "do child stuff",
+        timeout: 15,
+      });
+      const completed = await delegation.executeChild(child.task.task_id);
+      return {
+        success: true,
+        summary: "Parent done",
+        result: { child_id: completed.task_id, child_status: completed.status },
+      };
+    };
+
+    runners.set("mock", mockRunner);
+    runners.set("claude", orchestratorRunner);
+    runners.set("hermes", mockRunner);
+
+    const { task: parent } = store.createTask({
+      project_id: "proj-p1",
+      objective: "Deadlock-free delegation",
+      instructions: "test",
+      execution_mode: "claude",
+      timeout: 15,
+    });
+
+    await runner.execute(parent.task_id);
+    await new Promise(r => setTimeout(r, 2000));
+
+    const result = store.getTask(parent.task_id);
+    expect(result?.status).toBe(TaskStatus.EXECUTION_COMPLETED);
+
+    const children = store.getChildTasks(parent.task_id);
+    expect(children.length).toBe(1);
+    expect(children[0].status).toBe(TaskStatus.EXECUTION_COMPLETED);
+  }, 10000);
+
+  // P5: Orphaned children cancelled on reconciliation
+  it("reconcileOnStartup cancels orphaned children whose parent is INTERRUPTED", () => {
+    // Create parent that will be RUNNING (simulating crash)
+    const { task: parent } = store.createTask({
+      project_id: "proj-orphan",
+      objective: "Parent",
+      instructions: "parent",
+      execution_mode: "mock",
+    });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
+
+    // Create child that is QUEUED (waiting to run when parent crashed)
+    const { task: child } = store.createTask({
+      project_id: "proj-orphan",
+      parent_task_id: parent.task_id,
+      objective: "Child",
+      instructions: "child",
+      execution_mode: "hermes",
+    });
+    store.updateStatus(child.task_id, TaskStatus.VALIDATED);
+    store.updateStatus(child.task_id, TaskStatus.QUEUED);
+
+    // Reconcile — parent should be INTERRUPTED, child should be cancelled as orphan
+    const runners = new Map<string, ExecutionRunner>([["mock", mockRunner], ["hermes", mockRunner]]);
+    const newRunner = new TaskRunner(store, runners, 1, 1);
+    const result = newRunner.reconcileOnStartup();
+
+    expect(result.interrupted).toContain(parent.task_id);
+
+    // Child should be cancelled as orphan (parent is now INTERRUPTED)
+    const updatedChild = store.getTask(child.task_id);
+    expect(updatedChild!.status).toBe(TaskStatus.CANCELLED);
+    expect(result.cancelledOrphans).toContain(child.task_id);
+  });
+
+  // P5: Live execution disabled prevents dispatch of paid tasks
+  it("reconcileOnStartup logs skip for paid tasks when live execution is disabled", () => {
+    const { task } = store.createTask({
+      project_id: "proj-paid",
+      objective: "Paid task",
+      instructions: "test",
+      execution_mode: "claude",
+    });
+    store.updateStatus(task.task_id, TaskStatus.VALIDATED);
+    store.updateStatus(task.task_id, TaskStatus.QUEUED);
+
+    const runners = new Map<string, ExecutionRunner>([["mock", mockRunner], ["claude", mockRunner]]);
+    const newRunner = new TaskRunner(store, runners, 1, 1);
+    newRunner.setLiveExecutionEnabled(false);
+    const result = newRunner.reconcileOnStartup();
+
+    // Task should be in requeued list
+    expect(result.requeued).toContain(task.task_id);
+
+    // Check that a log entry about skipping was created
+    const logs = store.getLogs(task.task_id);
+    const skipLog = logs.find(l => l.message.includes("Skipping dispatch"));
+    expect(skipLog).toBeTruthy();
   });
 });

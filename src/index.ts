@@ -81,6 +81,28 @@ async function main(): Promise<void> {
   if (!auth.getProject("iucos")) {
     auth.registerProject({ project_id: "iucos", name: "IUCos", owner: "local" });
   }
+  const hermesWorkspace = path.join(config.runtimeDir, "workspaces", "hermes");
+  fs.mkdirSync(hermesWorkspace, { recursive: true });
+  const hermesAdapter = new HermesAdapter({
+    hermesPath: config.hermesPath,
+    model: "deepseek-v4-flash",
+    maxTurns: 30,
+    requiredProfile: "iucos-executor",
+    workspaceDir: hermesWorkspace,
+  });
+
+  // Create runners map, task runner, and delegation manager
+  // Note: claude adapter needs delegation reference, so we create it after delegation
+  const runners = new Map<string, import("./task-runner.js").ExecutionRunner>([
+    ["mock", mockRunner],
+    ["hermes", hermesAdapter.toRunner()],
+  ]);
+  const taskRunner = new TaskRunner(store, runners, 1, 1);
+  taskRunner.setLiveExecutionEnabled(config.liveExecutionEnabled);
+
+  const delegation = new DelegationManager(store, taskRunner, auth);
+
+  // Now create Claude adapter with delegation support and add to runners
   const claudeAdapter = new ClaudeAdapter({
     claudePath: config.claudePath,
     model: "haiku",
@@ -89,23 +111,9 @@ async function main(): Promise<void> {
     claudeMdPath: path.join("config", "CLAUDE.md"),
     port: config.port,
     authToken: config.authToken,
+    delegationManager: delegation,
   });
-  const hermesAdapter = new HermesAdapter({
-    hermesPath: config.hermesPath,
-    model: "deepseek-v4-flash",
-    maxTurns: 30,
-    requiredProfile: "iucos-executor",
-  });
-
-  const runners = new Map([
-    ["mock", mockRunner],
-    ["claude", claudeAdapter.toRunner()],
-    ["hermes", hermesAdapter.toRunner()],
-  ]);
-  const taskRunner = new TaskRunner(store, runners, config.maxConcurrent);
-
-  // Create DelegationManager
-  const delegation = new DelegationManager(store, taskRunner, auth);
+  runners.set("claude", claudeAdapter.toRunner());
 
   // Reconcile tasks from previous run
   const reconciled = taskRunner.reconcileOnStartup();
@@ -234,15 +242,32 @@ async function main(): Promise<void> {
 
   // Internal delegation API — used by Claude Code subprocess
   app.post("/internal/delegate", async (req, res) => {
-    if (config.authToken) {
+    // Prefer task-scoped delegation token; fall back to server auth token
+    const delegationToken = req.headers["x-delegation-token"] as string | undefined;
+    let tokenData: { parentTaskId: string; projectId: string; traceId: string } | null = null;
+
+    if (delegationToken) {
+      tokenData = delegation.validateDelegationToken(delegationToken);
+      if (!tokenData) {
+        res.status(403).json({ error: "Invalid or expired delegation token" });
+        return;
+      }
+    } else if (config.authToken) {
       const token = req.headers.authorization?.replace("Bearer ", "");
       if (!auth.validateToken(token)) { res.status(401).json({ error: "Unauthorized" }); return; }
     }
+
     try {
       const { parent_task_id, objective, instructions, timeout, budget_usd } = req.body;
       if (!parent_task_id || !objective || !instructions) {
         res.status(400).json({ error: "Missing required fields" }); return;
       }
+
+      // If delegation token was used, verify parent_task_id matches
+      if (tokenData && tokenData.parentTaskId !== parent_task_id) {
+        res.status(403).json({ error: "Delegation token does not match parent task" }); return;
+      }
+
       const parent = store.getTask(parent_task_id);
       if (!parent) { res.status(404).json({ error: "Parent task not found" }); return; }
       if (!auth.isAuthorized(parent.project_id)) { res.status(403).json({ error: "Project not authorized" }); return; }

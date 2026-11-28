@@ -15,6 +15,7 @@ export interface ClaudeAdapterConfig {
   claudeMdPath?: string;
   port?: number;
   authToken?: string | null;
+  delegationManager?: { createDelegationToken(parentTaskId: string): string };
 }
 
 interface ClaudeJsonOutput {
@@ -139,6 +140,22 @@ export class ClaudeAdapter {
 
     // Delegation interface — tell Claude Code how to delegate to Hermes
     if (this.config.port) {
+      // Generate a task-scoped delegation token if delegation manager is available
+      let delegationToken: string | undefined;
+      if (this.config.delegationManager) {
+        try {
+          delegationToken = this.config.delegationManager.createDelegationToken(task.task_id);
+        } catch { /* Parent may not qualify */ }
+      }
+
+      const authHeader = delegationToken
+        ? `  -H "X-Delegation-Token: ${delegationToken}" \\`
+        : (this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}" \\` : '');
+
+      const authHeaderGet = delegationToken
+        ? `  -H "X-Delegation-Token: ${delegationToken}"`
+        : (this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}"` : '');
+
       const delegationPrompt = [
         `\n## Hermes Delegation Interface`,
         `To delegate work to Hermes, use curl from your Bash tool:`,
@@ -146,16 +163,16 @@ export class ClaudeAdapter {
         `### Delegate task:`,
         `curl -s -X POST http://127.0.0.1:${this.config.port}/internal/delegate \\`,
         `  -H "Content-Type: application/json" \\`,
-        this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}" \\` : '',
+        authHeader,
         `  -d '{"parent_task_id":"${task.task_id}","objective":"...","instructions":"...","timeout":60}'`,
         ``,
         `### Check child status:`,
         `curl -s http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID \\`,
-        this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}"` : '',
+        authHeaderGet,
         ``,
         `### Cancel child:`,
         `curl -s -X POST http://127.0.0.1:${this.config.port}/internal/task/CHILD_TASK_ID/cancel \\`,
-        this.config.authToken ? `  -H "Authorization: Bearer ${this.config.authToken}"` : '',
+        authHeaderGet,
       ].filter(Boolean).join("\n");
 
       args.push("--append-system-prompt", delegationPrompt);

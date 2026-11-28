@@ -5,6 +5,7 @@ import { TaskStore } from "../../src/task-store.js";
 import { TaskRunner } from "../../src/task-runner.js";
 import { TaskStatus } from "../../src/schemas.js";
 import { DelegationManager } from "../../src/delegation.js";
+import { HermesAdapter } from "../../src/adapters/hermes-adapter.js";
 import { mockRunner } from "../../src/mock-runner.js";
 
 describe("DelegationManager", () => {
@@ -227,5 +228,137 @@ describe("DelegationManager", () => {
         timeout: 60,
       })
     ).toThrow("Max children per parent (5) exceeded");
+  });
+
+  // P4: Delegation token — valid token works
+  it("createDelegationToken returns a valid token for a RUNNING parent", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Token test parent",
+      instructions: "Parent",
+      timeout: 60,
+    });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
+
+    const token = delegation.createDelegationToken(parent.task_id);
+    expect(token).toMatch(/^dtkn_/);
+
+    const data = delegation.validateDelegationToken(token);
+    expect(data).not.toBeNull();
+    expect(data!.parentTaskId).toBe(parent.task_id);
+    expect(data!.projectId).toBe("proj-1");
+    expect(data!.traceId).toBe(parent.trace_id);
+  });
+
+  // P4: Delegation token — rejected for non-RUNNING parent
+  it("createDelegationToken rejects non-RUNNING parent", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Not running",
+      instructions: "Parent",
+    });
+    // Parent is CREATED, not RUNNING
+    expect(() => delegation.createDelegationToken(parent.task_id))
+      .toThrow("Invalid parent");
+  });
+
+  // P4: Delegation token — expired token rejected
+  it("validateDelegationToken rejects expired token", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Expired token test",
+      instructions: "Parent",
+      timeout: 1, // 1 second timeout
+    });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
+
+    const token = delegation.createDelegationToken(parent.task_id);
+
+    // Manually expire the token by modifying internals
+    const tokens = (delegation as any).delegationTokens as Map<string, any>;
+    const entry = tokens.get(token);
+    entry.expiresAt = Date.now() - 1000; // expired 1 second ago
+
+    const data = delegation.validateDelegationToken(token);
+    expect(data).toBeNull();
+  });
+
+  // P4: Delegation token — revoked token rejected
+  it("revokeDelegationToken invalidates the token", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Revoke test",
+      instructions: "Parent",
+      timeout: 60,
+    });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
+
+    const token = delegation.createDelegationToken(parent.task_id);
+    expect(delegation.validateDelegationToken(token)).not.toBeNull();
+
+    delegation.revokeDelegationToken(token);
+    expect(delegation.validateDelegationToken(token)).toBeNull();
+  });
+
+  // P4: Delegation token — rejected when parent completes
+  it("validateDelegationToken rejects token when parent is no longer RUNNING", () => {
+    const { task: parent } = store.createTask({
+      project_id: "proj-1",
+      objective: "Parent completes",
+      instructions: "Parent",
+      timeout: 60,
+    });
+    store.updateStatus(parent.task_id, TaskStatus.RUNNING);
+
+    const token = delegation.createDelegationToken(parent.task_id);
+
+    // Complete the parent
+    store.updateStatus(parent.task_id, TaskStatus.EXECUTION_COMPLETED, { summary: "done" });
+
+    const data = delegation.validateDelegationToken(token);
+    expect(data).toBeNull();
+  });
+});
+
+describe("HermesAdapter workspace enforcement", () => {
+  it("buildArgs includes --in with workspace directory", () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/usr/bin/hermes",
+      model: "deepseek",
+      maxTurns: 10,
+      workspaceDir: "/tmp/test-workspace",
+    });
+
+    const fakeTask = {
+      task_id: "task-1",
+      trace_id: "trace-1",
+      instructions: "test instructions",
+      timeout: 30,
+      execution_mode: "hermes",
+    } as any;
+
+    const args = adapter.buildArgs(fakeTask);
+    expect(args).toContain("--in");
+    const inIdx = args.indexOf("--in");
+    expect(args[inIdx + 1]).toBe("/tmp/test-workspace");
+  });
+
+  it("buildArgs without workspace does not include --in", () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/usr/bin/hermes",
+      model: "deepseek",
+      maxTurns: 10,
+    });
+
+    const fakeTask = {
+      task_id: "task-1",
+      trace_id: "trace-1",
+      instructions: "test instructions",
+      timeout: 30,
+      execution_mode: "hermes",
+    } as any;
+
+    const args = adapter.buildArgs(fakeTask);
+    expect(args).not.toContain("--in");
   });
 });
