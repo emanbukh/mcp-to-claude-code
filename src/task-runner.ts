@@ -1,6 +1,7 @@
 import { TaskStore, TaskRow } from "./task-store.js";
 import { TaskStatus, RunnerResultSchema } from "./schemas.js";
 import { redactSecrets } from "./security.js";
+import type { ProjectAuth } from "./auth.js";
 
 export interface RunnerResult {
   success: boolean;
@@ -30,14 +31,16 @@ export class TaskRunner {
   private maxParents: number;
   private maxChildren: number;
   private liveExecutionEnabled: boolean;
+  private auth?: ProjectAuth;
 
-  constructor(store: TaskStore, runners: Map<string, ExecutionRunner>, maxParents = 1, maxChildren?: number) {
+  constructor(store: TaskStore, runners: Map<string, ExecutionRunner>, maxParents = 1, maxChildren?: number, auth?: ProjectAuth) {
     this.store = store;
     this.runners = runners;
     // If maxChildren is not provided, use maxParents for both (backward compat)
     this.maxParents = maxParents;
     this.maxChildren = maxChildren ?? maxParents;
     this.liveExecutionEnabled = true;
+    this.auth = auth;
   }
 
   setLiveExecutionEnabled(enabled: boolean): void {
@@ -87,6 +90,15 @@ export class TaskRunner {
       this.store.appendLog(taskId, "error", `No runner found for execution_mode: ${task.execution_mode}`);
       this.store.updateStatus(taskId, TaskStatus.FAILED, {
         errors: JSON.stringify([`No runner found for execution_mode: ${task.execution_mode}`]),
+      });
+      return;
+    }
+
+    // Live execution enforcement at runner boundary
+    if (task.execution_mode !== "mock" && this.auth && !this.auth.isLiveExecutionAllowed(task.execution_mode)) {
+      this.store.appendLog(taskId, "error", `Live execution mode '${task.execution_mode}' is disabled`);
+      this.store.updateStatus(taskId, TaskStatus.FAILED, {
+        errors: JSON.stringify([`Live execution disabled for mode: ${task.execution_mode}`]),
       });
       return;
     }

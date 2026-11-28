@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     ["mock", mockRunner],
     ["hermes", hermesAdapter.toRunner()],
   ]);
-  const taskRunner = new TaskRunner(store, runners, 1, 1);
+  const taskRunner = new TaskRunner(store, runners, 1, 1, auth);
   taskRunner.setLiveExecutionEnabled(config.liveExecutionEnabled);
 
   const delegation = new DelegationManager(store, taskRunner, auth);
@@ -241,42 +241,30 @@ async function main(): Promise<void> {
   });
 
   // Internal delegation API — used by Claude Code subprocess
+  // All internal endpoints require a delegation token (no shared-token bypass)
   app.post("/internal/delegate", async (req, res) => {
-    // Prefer task-scoped delegation token; fall back to server auth token
-    const delegationToken = req.headers["x-delegation-token"] as string | undefined;
-    let tokenData: { parentTaskId: string; projectId: string; traceId: string } | null = null;
-
-    if (delegationToken) {
-      tokenData = delegation.validateDelegationToken(delegationToken);
-      if (!tokenData) {
-        res.status(403).json({ error: "Invalid or expired delegation token" });
-        return;
-      }
-    } else if (config.authToken) {
-      const token = req.headers.authorization?.replace("Bearer ", "");
-      if (!auth.validateToken(token)) { res.status(401).json({ error: "Unauthorized" }); return; }
-    }
+    const token = req.headers["x-delegation-token"] as string | undefined;
+    if (!token) { res.status(401).json({ error: "Missing X-Delegation-Token header" }); return; }
+    const tokenData = delegation.validateDelegationToken(token);
+    if (!tokenData) { res.status(403).json({ error: "Invalid or expired delegation token" }); return; }
 
     try {
-      const { parent_task_id, objective, instructions, timeout, budget_usd } = req.body;
-      if (!parent_task_id || !objective || !instructions) {
-        res.status(400).json({ error: "Missing required fields" }); return;
+      // All identifiers come from token, not request body
+      const { parentTaskId, projectId, traceId } = tokenData;
+      const { objective, instructions, timeout, budget_usd } = req.body;
+      if (!objective || !instructions) {
+        res.status(400).json({ error: "Missing objective or instructions" }); return;
       }
 
-      // If delegation token was used, verify parent_task_id matches
-      if (tokenData && tokenData.parentTaskId !== parent_task_id) {
-        res.status(403).json({ error: "Delegation token does not match parent task" }); return;
-      }
-
-      const parent = store.getTask(parent_task_id);
+      const parent = store.getTask(parentTaskId);
       if (!parent) { res.status(404).json({ error: "Parent task not found" }); return; }
       if (!auth.isAuthorized(parent.project_id)) { res.status(403).json({ error: "Project not authorized" }); return; }
       if (parent.status !== "RUNNING") { res.status(409).json({ error: "Parent task is not running" }); return; }
 
       const result = delegation.delegate({
-        parent_task_id,
-        project_id: parent.project_id,
-        trace_id: parent.trace_id,
+        parent_task_id: parentTaskId,
+        project_id: projectId,
+        trace_id: traceId,
         objective,
         instructions,
         timeout: timeout ?? 60,
@@ -293,14 +281,18 @@ async function main(): Promise<void> {
     }
   });
 
-  app.get("/internal/task/:taskId", async (req, res) => {
-    if (config.authToken) {
-      const token = req.headers.authorization?.replace("Bearer ", "");
-      if (!auth.validateToken(token)) { res.status(401).json({ error: "Unauthorized" }); return; }
-    }
+  app.get("/internal/task/:taskId", (req, res) => {
+    const token = req.headers["x-delegation-token"] as string | undefined;
+    if (!token) { res.status(401).json({ error: "Missing delegation token" }); return; }
+    const tokenData = delegation.validateDelegationToken(token);
+    if (!tokenData) { res.status(403).json({ error: "Invalid token" }); return; }
+
     const task = store.getTask(req.params.taskId);
     if (!task) { res.status(404).json({ error: "Task not found" }); return; }
-    if (!auth.isAuthorized(task.project_id)) { res.status(403).json({ error: "Not authorized" }); return; }
+    // Verify task belongs to this parent
+    if (task.parent_task_id !== tokenData.parentTaskId && task.task_id !== tokenData.parentTaskId) {
+      res.status(403).json({ error: "Task does not belong to this parent" }); return;
+    }
 
     const safeJsonParse = (s: string | null) => { if (!s) return undefined; try { return JSON.parse(s); } catch { return s; } };
     res.json({
@@ -311,13 +303,18 @@ async function main(): Promise<void> {
     });
   });
 
-  app.post("/internal/task/:taskId/cancel", async (req, res) => {
-    if (config.authToken) {
-      const token = req.headers.authorization?.replace("Bearer ", "");
-      if (!auth.validateToken(token)) { res.status(401).json({ error: "Unauthorized" }); return; }
-    }
+  app.post("/internal/task/:taskId/cancel", (req, res) => {
+    const token = req.headers["x-delegation-token"] as string | undefined;
+    if (!token) { res.status(401).json({ error: "Missing delegation token" }); return; }
+    const tokenData = delegation.validateDelegationToken(token);
+    if (!tokenData) { res.status(403).json({ error: "Invalid token" }); return; }
+
     const task = store.getTask(req.params.taskId);
     if (!task) { res.status(404).json({ error: "Task not found" }); return; }
+    // Verify task belongs to this parent
+    if (task.parent_task_id !== tokenData.parentTaskId && task.task_id !== tokenData.parentTaskId) {
+      res.status(403).json({ error: "Task does not belong to this parent" }); return;
+    }
     taskRunner.cancel(task.task_id, req.body?.reason ?? "Cancelled via delegation API");
     res.json({ cancelled: true });
   });

@@ -117,7 +117,16 @@ export class HermesAdapter {
   }
 
   buildArgs(task: TaskRow): string[] {
-    const args = ["chat", "-q", task.instructions, "--oneshot", "--format", "stream-json"];
+    const args: string[] = [];
+
+    // Profile selection MUST come before the subcommand
+    if (this.config.requiredProfile) {
+      args.push("-p", this.config.requiredProfile);
+    }
+
+    // Subcommand and query
+    args.push("chat", "-q", task.instructions, "--oneshot", "--format", "stream-json");
+
     if (this.config.model) args.push("--model", this.config.model);
     if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
     if (task.timeout) args.push("--run-budget", String(task.timeout));

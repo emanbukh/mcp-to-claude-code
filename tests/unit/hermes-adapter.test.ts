@@ -133,4 +133,43 @@ describe("HermesAdapter", () => {
     // Verify adapter accepts the config
     expect(adapter).toBeDefined();
   });
+
+  it("buildArgs places -p profile flag before the subcommand", () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/usr/bin/hermes",
+      requiredProfile: "iucos-executor",
+      model: "deepseek-v4-flash",
+      maxTurns: 30,
+      workspaceDir: "/tmp/workspace",
+    });
+
+    const task = makeTask({ instructions: "test instructions", timeout: 30 });
+    const args = adapter.buildArgs(task);
+
+    // Verify exact order: -p iucos-executor chat -q ... --oneshot --format stream-json ...
+    expect(args[0]).toBe("-p");
+    expect(args[1]).toBe("iucos-executor");
+    expect(args[2]).toBe("chat");
+    expect(args[3]).toBe("-q");
+    expect(args[4]).toBe("test instructions");
+    expect(args[5]).toBe("--oneshot");
+    expect(args[6]).toBe("--format");
+    expect(args[7]).toBe("stream-json");
+    expect(args).toContain("--in");
+    const inIdx = args.indexOf("--in");
+    expect(args[inIdx + 1]).toBe("/tmp/workspace");
+  });
+
+  it("buildArgs omits -p flag when no requiredProfile", () => {
+    const adapter = new HermesAdapter({
+      hermesPath: "/usr/bin/hermes",
+      model: "deepseek",
+    });
+
+    const task = makeTask({ instructions: "test" });
+    const args = adapter.buildArgs(task);
+
+    expect(args[0]).toBe("chat");
+    expect(args).not.toContain("-p");
+  });
 });
