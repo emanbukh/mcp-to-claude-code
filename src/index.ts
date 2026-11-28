@@ -383,6 +383,69 @@ async function main(): Promise<void> {
     res.json({ ok });
   });
 
+  // GET /internal/node/poll — node runner polls for assigned tasks
+  app.get("/internal/node/poll", async (req, res) => {
+    const nodeId = req.query.node_id as string;
+    if (!nodeId) return void res.status(400).json({ error: "Missing node_id" });
+
+    // Find a QUEUED or CREATED task assigned to this node (or any node if unassigned)
+    const task = store.db.prepare(`
+      SELECT * FROM tasks
+      WHERE status IN ('CREATED', 'QUEUED', 'VALIDATED')
+        AND execution_mode IN ('claude')
+        AND (node_id = ? OR node_id IS NULL)
+      ORDER BY created_at ASC LIMIT 1
+    `).get(nodeId) as import("./task-store.js").TaskRow | undefined;
+
+    if (!task) return void res.json({ task: null });
+
+    // Claim the task for this node
+    store.db.prepare("UPDATE tasks SET node_id = ? WHERE task_id = ? AND node_id IS NULL").run(nodeId, task.task_id);
+    store.appendLog(task.task_id, "info", `Task claimed by node: ${nodeId}`);
+
+    res.json({ task: {
+      task_id: task.task_id, trace_id: task.trace_id, project_id: task.project_id,
+      objective: task.objective, instructions: task.instructions,
+      execution_mode: task.execution_mode, timeout: task.timeout,
+      budget_usd: task.budget_usd, risk_classification: task.risk_classification,
+      constraints: task.constraints, source_references: task.source_references,
+      acceptance_criteria: task.acceptance_criteria, required_deliverables: task.required_deliverables,
+    }});
+  });
+
+  // POST /internal/node/result — node runner reports task completion
+  app.post("/internal/node/result", express.json(), async (req, res) => {
+    const { node_id, task_id, success, summary, usage, result, errors } = req.body;
+    if (!node_id || !task_id) return void res.status(400).json({ error: "Missing node_id or task_id" });
+
+    const task = store.getTask(task_id);
+    if (!task) return void res.status(404).json({ error: "Task not found" });
+
+    const { TaskStatus } = await import("./schemas.js");
+    const status = success ? TaskStatus.EXECUTION_COMPLETED : TaskStatus.FAILED;
+    const extra: Partial<import("./task-store.js").TaskRow> = {
+      executor: "claude",
+      summary: summary?.substring(0, 5000),
+    };
+    if (result) extra.result = JSON.stringify(result);
+    if (errors) extra.errors = JSON.stringify(errors);
+    if (usage?.input_tokens != null) extra.usage_input_tokens = usage.input_tokens;
+    if (usage?.output_tokens != null) extra.usage_output_tokens = usage.output_tokens;
+    if (usage?.cost_usd != null) extra.usage_cost_usd = usage.cost_usd;
+    if (usage?.duration_ms != null) extra.usage_duration_ms = usage.duration_ms;
+
+    store.updateStatus(task_id, status, extra);
+    store.appendLog(task_id, success ? "info" : "error", `Result from node ${node_id}: ${success ? "SUCCESS" : "FAILED"}`);
+
+    // Scan for artifacts if successful
+    if (success && artifactDir) {
+      const taskArtDir = path.join(artifactDir, task.project_id, task_id, "deliverables");
+      taskRunner.scanAndRegisterArtifacts(task_id, task.project_id, taskArtDir);
+    }
+
+    res.json({ accepted: true });
+  });
+
   // GET /health handler (non-MCP)
   app.get("/health", (_req, res) => {
     res.json({ status: "ok", version: "0.1.0" });

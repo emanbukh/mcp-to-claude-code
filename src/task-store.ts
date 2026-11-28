@@ -121,7 +121,7 @@ const TERMINAL_STATUSES: Set<string> = new Set([
 ]);
 
 export class TaskStore {
-  private db: Database.Database;
+  readonly db: Database.Database;
 
   constructor(db: Database.Database) {
     this.db = db;

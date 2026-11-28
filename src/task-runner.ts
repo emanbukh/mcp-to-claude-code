@@ -321,7 +321,7 @@ export class TaskRunner {
     }
   }
 
-  private scanAndRegisterArtifacts(taskId: string, projectId: string, artifactDir: string): void {
+  scanAndRegisterArtifacts(taskId: string, projectId: string, artifactDir: string): void {
     if (!existsSync(artifactDir)) return;
 
     const files = this.walkDir(artifactDir);
