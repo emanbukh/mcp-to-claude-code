@@ -139,7 +139,15 @@ export class ClaudeAdapter {
     const prompt = contract.join("\n");
 
     // Use -p directly — the subprocess runner doesn't use shell so no arg limit issues
-    const args = ["-p", prompt, "--output-format", "json", "--no-session-persistence"];
+    const args = [
+      "-p", prompt,
+      "--output-format", "json",
+      "--no-session-persistence",
+      // Skip permission prompts: subprocess has no interactive user.
+      // Env is filtered by SubprocessRunner (no secrets leak).
+      // Workspace is restricted via --add-dir.
+      "--dangerously-skip-permissions",
+    ];
 
     if (this.config.model) args.push("--model", this.config.model);
     if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));

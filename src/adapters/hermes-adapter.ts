@@ -17,11 +17,20 @@ export interface HermesAdapterConfig {
 
 interface HermesStreamEvent {
   type: string;
+  // text events use "text" field; some use "content"
+  text?: string;
   content?: string;
   session_id?: string;
+  exit_code?: number;
+  error?: string;
+  // "result" terminal event uses "tokens" object
+  tokens?: { input?: number; output?: number; total?: number; cache_read?: number; cache_write?: number };
+  // Legacy "end" event format (mock scripts)
   usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
   cost?: number;
   duration_ms?: number;
+  timestamp?: number;
+  subtype?: string;
 }
 
 export class HermesAdapter {
@@ -64,9 +73,16 @@ export class HermesAdapter {
 
     if (result.timedOut) return { success: false, summary: `Hermes timed out after ${task.timeout}s`, errors: ["Timeout"], usage: { duration_ms: result.durationMs } };
     if (result.cancelled) return { success: false, summary: "Hermes cancelled", usage: { duration_ms: result.durationMs } };
+
+    // Hermes stream-json outputs errors IN the stream even with non-zero exit codes
+    // Always try to parse the stream first to get structured error info
+    if (result.stdout.trim()) {
+      return this.parseStreamOutput(result.stdout, result.durationMs);
+    }
+
     if (result.exitCode !== 0) return { success: false, summary: `Hermes exited with code ${result.exitCode}`, errors: [redactSecrets(result.stderr || "Non-zero exit")], usage: { duration_ms: result.durationMs } };
 
-    return this.parseStreamOutput(result.stdout, result.durationMs);
+    return { success: false, summary: "Hermes produced empty output", errors: ["Empty stdout"], usage: { duration_ms: result.durationMs } };
   }
 
   private parseStreamOutput(stdout: string, durationMs: number): RunnerResult {
@@ -88,41 +104,65 @@ export class HermesAdapter {
         const event = JSON.parse(line) as HermesStreamEvent;
         if (!event.type || typeof event.type !== "string") continue; // Skip malformed events
         events.push(event);
-        if (event.type === "text" && event.content) textParts.push(event.content);
+        // Text events: Hermes uses "text" field, mock scripts may use "content"
+        const textContent = event.text ?? event.content;
+        if (event.type === "text" && textContent) textParts.push(textContent);
+        // Error in "result" terminal event
+        if (event.type === "result" && event.error) {
+          return {
+            success: false,
+            summary: redactSecrets(event.error),
+            errors: [redactSecrets(event.error)],
+            usage: { duration_ms: event.duration_ms ?? durationMs },
+          };
+        }
         if (event.type === "error") {
           return {
             success: false,
-            summary: redactSecrets(event.content ?? "Hermes error event"),
-            errors: [redactSecrets(event.content ?? "Unknown error")],
+            summary: redactSecrets(textContent ?? event.error ?? "Hermes error event"),
+            errors: [redactSecrets(textContent ?? event.error ?? "Unknown error")],
             usage: { duration_ms: durationMs },
           };
         }
-      } catch { /* skip non-JSON */ }
+      } catch { /* skip non-JSON lines (session IDs, progress bars, etc.) */ }
     }
 
-    const endEvent = events.find(e => e.type === "end");
-    const startEvent = events.find(e => e.type === "start");
+    // Terminal event: Hermes uses "result", mock scripts use "end"
+    const terminalEvent = events.find(e => e.type === "result" || e.type === "end");
+    const initEvent = events.find(e => e.type === "system" && e.subtype === "init");
+    const startEvent = initEvent ?? events.find(e => e.type === "start");
     const summary = textParts[textParts.length - 1] ?? "Hermes execution completed";
 
-    if (!endEvent) {
+    if (!terminalEvent) {
       return {
         success: false,
         summary: "Hermes execution incomplete: no terminal event received",
-        warnings: ["Missing end event — output may be truncated"],
-        result: { text_segments: textParts.length },
+        warnings: ["Missing terminal event — output may be truncated"],
+        result: { text_segments: textParts.length, raw_text: textParts.join("\n") },
         usage: { duration_ms: durationMs },
       };
     }
 
+    // Extract usage from terminal event — Hermes uses "tokens", mock uses "usage"
+    const hermesTokens = terminalEvent.tokens;
+    const legacyUsage = terminalEvent.usage;
+    const inputTokens = hermesTokens?.input ?? legacyUsage?.input_tokens;
+    const outputTokens = hermesTokens?.output ?? legacyUsage?.output_tokens;
+
     return {
       success: true,
       summary: redactSecrets(summary),
-      result: { hermes_session_id: startEvent?.session_id, text_segments: textParts.length, total_events: events.length },
+      result: {
+        hermes_session_id: terminalEvent.session_id ?? startEvent?.session_id,
+        text_segments: textParts.length,
+        total_events: events.length,
+        raw_text: textParts.join("\n"),
+      },
       usage: {
-        input_tokens: endEvent.usage?.input_tokens,
-        output_tokens: endEvent.usage?.output_tokens,
-        cost_usd: endEvent.cost,
-        duration_ms: endEvent.duration_ms ?? durationMs,
+        input_tokens: inputTokens,
+        output_tokens: outputTokens,
+        cost_usd: terminalEvent.cost,
+        duration_ms: terminalEvent.duration_ms ?? durationMs,
       },
     };
   }
@@ -142,7 +182,8 @@ export class HermesAdapter {
 
     if (this.config.model) args.push("--model", this.config.model);
     if (this.config.maxTurns) args.push("--max-turns", String(this.config.maxTurns));
-    if (task.timeout) args.push("--run-budget", String(task.timeout));
+    // Note: --run-budget is NOT supported via Hermes gateway multiplexer
+    // Timeout is enforced at process level by SubprocessRunner
     if (this.config.workspaceDir) {
       mkdirSync(this.config.workspaceDir, { recursive: true });
       args.push("--in", this.config.workspaceDir);
