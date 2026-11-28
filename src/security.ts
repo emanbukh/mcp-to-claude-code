@@ -70,7 +70,8 @@ export function isAllowedOrigin(origin: string | undefined): boolean {
       url.hostname === "localhost" ||
       url.hostname === "127.0.0.1" ||
       url.hostname === "::1" ||
-      url.hostname === "[::1]"
+      url.hostname === "[::1]" ||
+      extraAllowedHosts.has(url.hostname)
     );
   } catch {
     return false;
@@ -81,7 +82,12 @@ export function isAllowedOrigin(origin: string | undefined): boolean {
  * Checks if an HTTP Host header value is from localhost.
  * Returns true for localhost, 127.0.0.1, ::1 (with optional port).
  * Returns false for undefined or external hostnames.
+ * ALLOWED_HOSTS env var adds additional permitted hostnames (comma-separated).
  */
+const extraAllowedHosts = new Set(
+  (process.env.ALLOWED_HOSTS ?? "").split(",").map(h => h.trim()).filter(Boolean)
+);
+
 export function isAllowedHost(host: string | undefined): boolean {
   if (!host) return false;
   // Strip port if present
@@ -90,7 +96,8 @@ export function isAllowedHost(host: string | undefined): boolean {
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
     hostname === "::1" ||
-    hostname === "[::1]"
+    hostname === "[::1]" ||
+    extraAllowedHosts.has(hostname)
   );
 }
 
