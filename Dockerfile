@@ -17,5 +17,6 @@ EXPOSE 3000
 ENV MCP_PORT=3000
 ENV RUNTIME_DIR=/app/runtime
 ENV NODE_ENV=production
+ENV BIND_HOST=0.0.0.0
 
 CMD ["node", "dist/index.js"]

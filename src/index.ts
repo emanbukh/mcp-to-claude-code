@@ -368,10 +368,11 @@ async function main(): Promise<void> {
     }
   }, 60_000); // Check every minute
 
-  // Start listening
-  const server = app.listen(config.port, "127.0.0.1", () => {
-    console.log(`MCP server listening at http://127.0.0.1:${config.port}/mcp`);
-    console.log(`Health endpoint:      http://127.0.0.1:${config.port}/health`);
+  // Start listening — bind to 0.0.0.0 in container, 127.0.0.1 locally
+  const bindHost = process.env.BIND_HOST ?? "127.0.0.1";
+  const server = app.listen(config.port, bindHost, () => {
+    console.log(`MCP server listening at http://${bindHost}:${config.port}/mcp`);
+    console.log(`Health endpoint:      http://${bindHost}:${config.port}/health`);
   });
 
   // Graceful shutdown
