@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kuih Raya - Toko Kue Tradisional</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #fff5e6 0%, #ffe8cc 100%);
+            color: #333;
+            min-height: 100vh;
+        }
+
+        header {
+            background: linear-gradient(135deg, #d4af37 0%, #c9a961 100%);
+            color: white;
+            padding: 2rem 1rem;
+            text-align: center;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+
+        header h1 {
+            font-size: 2.5rem;
+            margin-bottom: 0.5rem;
+        }
+
+        header p {
+            font-size: 1.1rem;
+            opacity: 0.95;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 2rem 1rem;
+        }
+
+        .content-wrapper {
+            display: grid;
+            grid-template-columns: 1fr 350px;
+            gap: 2rem;
+            margin-bottom: 2rem;
+        }
+
+        @media (max-width: 768px) {
+            .content-wrapper {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .products-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 1.5rem;
+        }
+
+        .product-card {
+            background: white;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .product-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 8px 16px rgba(0,0,0,0.15);
+        }
+
+        .product-image {
+            width: 100%;
+            height: 180px;
+            background: linear-gradient(135deg, #ffd97d 0%, #ffb84d 100%);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 3rem;
+            margin-bottom: 1rem;
+        }
+
+        .product-name {
+            font-size: 1.3rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+            color: #d4af37;
+        }
+
+        .product-description {
+            font-size: 0.9rem;
+            color: #666;
+            margin-bottom: 1rem;
+            line-height: 1.4;
+        }
+
+        .product-price {
+            font-size: 1.8rem;
+            font-weight: bold;
+            color: #c9a961;
+            margin-bottom: 1rem;
+        }
+
+        .product-price::before {
+            content: "RM ";
+        }
+
+        .quantity-selector {
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+            align-items: center;
+        }
+
+        .quantity-selector button {
+            width: 36px;
+            height: 36px;
+            border: 1px solid #d4af37;
+            background: white;
+            color: #d4af37;
+            cursor: pointer;
+            border-radius: 4px;
+            font-weight: bold;
+            transition: background 0.2s;
+        }
+
+        .quantity-selector button:hover {
+            background: #f5f5f5;
+        }
+
+        .quantity-selector input {
+            width: 60px;
+            height: 36px;
+            border: 1px solid #d4af37;
+            text-align: center;
+            border-radius: 4px;
+            font-size: 1rem;
+        }
+
+        .add-to-cart {
+            width: 100%;
+            padding: 0.8rem;
+            background: #d4af37;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+
+        .add-to-cart:hover {
+            background: #c9a961;
+        }
+
+        .add-to-cart:active {
+            transform: scale(0.98);
+        }
+
+        .cart-sidebar {
+            background: white;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            height: fit-content;
+            position: sticky;
+            top: 1rem;
+        }
+
+        .cart-title {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-bottom: 1rem;
+            color: #d4af37;
+            text-align: center;
+        }
+
+        .cart-items {
+            max-height: 400px;
+            overflow-y: auto;
+            margin-bottom: 1rem;
+        }
+
+        .cart-item {
+            padding: 0.8rem;
+            background: #f9f9f9;
+            border-radius: 6px;
+            margin-bottom: 0.8rem;
+            border-left: 3px solid #d4af37;
+        }
+
+        .cart-item-name {
+            font-weight: 600;
+            font-size: 0.95rem;
+            margin-bottom: 0.3rem;
+        }
+
+        .cart-item-price {
+            color: #d4af37;
+            font-size: 0.9rem;
+            margin-bottom: 0.3rem;
+        }
+
+        .cart-item-qty {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.9rem;
+        }
+
+        .cart-item-remove {
+            background: #ff6b6b;
+            color: white;
+            border: none;
+            padding: 0.3rem 0.6rem;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 0.8rem;
+            transition: background 0.2s;
+        }
+
+        .cart-item-remove:hover {
+            background: #ff5252;
+        }
+
+        .cart-empty {
+            text-align: center;
+            color: #999;
+            padding: 1rem;
+            font-size: 0.95rem;
+        }
+
+        .cart-summary {
+            border-top: 2px solid #e0e0e0;
+            padding-top: 1rem;
+            margin-bottom: 1rem;
+        }
+
+        .summary-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 0.5rem;
+            font-size: 0.95rem;
+        }
+
+        .summary-row.total {
+            font-size: 1.3rem;
+            font-weight: 700;
+            color: #d4af37;
+        }
+
+        .checkout-btn {
+            width: 100%;
+            padding: 1rem;
+            background: #25D366;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-weight: 700;
+            font-size: 1rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            transition: background 0.3s;
+        }
+
+        .checkout-btn:hover {
+            background: #1fad4f;
+        }
+
+        .checkout-btn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+
+        .checkout-btn::before {
+            content: "📱";
+        }
+
+        footer {
+            background: #333;
+            color: white;
+            padding: 1.5rem;
+            text-align: center;
+            margin-top: 2rem;
+            font-size: 0.9rem;
+        }
+
+        .notification {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: #25D366;
+            color: white;
+            padding: 1rem 1.5rem;
+            border-radius: 6px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            z-index: 1000;
+            animation: slideIn 0.3s ease;
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateX(400px);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
+        }
+
+        @media (max-width: 768px) {
+            header h1 {
+                font-size: 1.8rem;
+            }
+
+            .products-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .cart-sidebar {
+                position: static;
+            }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🎉 Kuih Raya 🎉</h1>
+        <p>Kue Tradisional Istimewa untuk Perayaan Anda</p>
+    </header>
+
+    <div class="container">
+        <div class="content-wrapper">
+            <div class="products-grid" id="productsGrid"></div>
+
+            <div class="cart-sidebar">
+                <h2 class="cart-title">🛒 Keranjang</h2>
+                <div class="cart-items" id="cartItems">
+                    <div class="cart-empty">Keranjang kosong</div>
+                </div>
+                <div class="cart-summary">
+                    <div class="summary-row">
+                        <span>Subtotal:</span>
+                        <span id="subtotal">RM 0.00</span>
+                    </div>
+                    <div class="summary-row">
+                        <span>Pengiriman:</span>
+                        <span id="shipping">RM 0.00</span>
+                    </div>
+                    <div class="summary-row total">
+                        <span>Total:</span>
+                        <span id="total">RM 0.00</span>
+                    </div>
+                </div>
+                <button class="checkout-btn" id="checkoutBtn" disabled>
+                    Pesan via WhatsApp
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <footer>
+        <p>&copy; 2024 Kuih Raya. Semua hak dilindungi. | Nomor WhatsApp Placeholder: +6-123-456-7890</p>
+    </footer>
+
+    <script>
+        // Product data
+        const products = [
+            {
+                id: 1,
+                name: "Kuih Lapis",
+                description: "Kuih tradisional berlapis dengan warna-warni cerah",
+                price: 15,
+                emoji: "🟩"
+            },
+            {
+                id: 2,
+                name: "Tart Nenas",
+                description: "Puff pastry dengan isi selai nanas manis",
+                price: 12,
+                emoji: "🍍"
+            },
+            {
+                id: 3,
+                name: "Kuih Semperit",
+                description: "Kue mentega manis renyah, sempurna untuk disimpan",
+                price: 18,
+                emoji: "🧈"
+            },
+            {
+                id: 4,
+                name: "Dodol Susu",
+                description: "Dodol kental dengan cita rasa susu premium",
+                price: 20,
+                emoji: "🥛"
+            },
+            {
+                id: 5,
+                name: "Ketupat Palas",
+                description: "Ketupat gurih dengan isi daging dan santan",
+                price: 25,
+                emoji: "🌴"
+            },
+            {
+                id: 6,
+                name: "Kuih Raya Assor",
+                description: "Paket campuran 5 jenis kuih raya pilihan",
+                price: 60,
+                emoji: "🎁"
+            }
+        ];
+
+        // Cart state
+        let cart = {};
+        const WHATSAPP_PLACEHOLDER = "+6-123-456-7890";
+        const SHIPPING_COST = 5;
+
+        // Initialize
+        function init() {
+            renderProducts();
+            setupEventListeners();
+        }
+
+        // Render products
+        function renderProducts() {
+            const grid = document.getElementById('productsGrid');
+            grid.innerHTML = products.map(product => `
+                <div class="product-card">
+                    <div class="product-image">${product.emoji}</div>
+                    <h3 class="product-name">${product.name}</h3>
+                    <p class="product-description">${product.description}</p>
+                    <div class="product-price">${product.price.toFixed(2)}</div>
+                    <div class="quantity-selector">
+                        <button onclick="adjustQuantity(${product.id}, -1)">−</button>
+                        <input type="number" id="qty-${product.id}" value="1" min="1" max="99">
+                        <button onclick="adjustQuantity(${product.id}, 1)">+</button>
+                    </div>
+                    <button class="add-to-cart" onclick="addToCart(${product.id})">
+                        Tambah ke Keranjang
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        // Adjust quantity
+        function adjustQuantity(productId, change) {
+            const input = document.getElementById(`qty-${productId}`);
+            let value = parseInt(input.value) + change;
+            if (value < 1) value = 1;
+            if (value > 99) value = 99;
+            input.value = value;
+        }
+
+        // Add to cart
+        function addToCart(productId) {
+            const qtyInput = document.getElementById(`qty-${productId}`);
+            const quantity = parseInt(qtyInput.value);
+            const product = products.find(p => p.id === productId);
+
+            if (!product) return;
+
+            if (cart[productId]) {
+                cart[productId].quantity += quantity;
+            } else {
+                cart[productId] = {
+                    ...product,
+                    quantity: quantity
+                };
+            }
+
+            updateCart();
+            showNotification(`${product.name} ditambahkan ke keranjang!`);
+            qtyInput.value = 1;
+        }
+
+        // Update cart display
+        function updateCart() {
+            const cartItemsDiv = document.getElementById('cartItems');
+            const items = Object.values(cart);
+
+            if (items.length === 0) {
+                cartItemsDiv.innerHTML = '<div class="cart-empty">Keranjang kosong</div>';
+                document.getElementById('subtotal').textContent = 'RM 0.00';
+                document.getElementById('shipping').textContent = 'RM 0.00';
+                document.getElementById('total').textContent = 'RM 0.00';
+                document.getElementById('checkoutBtn').disabled = true;
+                return;
+            }
+
+            let subtotal = 0;
+            cartItemsDiv.innerHTML = items.map(item => {
+                const itemTotal = item.price * item.quantity;
+                subtotal += itemTotal;
+                return `
+                    <div class="cart-item">
+                        <div class="cart-item-name">${item.name}</div>
+                        <div class="cart-item-price">RM ${item.price.toFixed(2)} × ${item.quantity}</div>
+                        <div class="cart-item-qty">
+                            <span>Subtotal: RM ${itemTotal.toFixed(2)}</span>
+                            <button class="cart-item-remove" onclick="removeFromCart(${item.id})">Hapus</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            const shipping = subtotal > 0 ? SHIPPING_COST : 0;
+            const total = subtotal + shipping;
+
+            document.getElementById('subtotal').textContent = `RM ${subtotal.toFixed(2)}`;
+            document.getElementById('shipping').textContent = `RM ${shipping.toFixed(2)}`;
+            document.getElementById('total').textContent = `RM ${total.toFixed(2)}`;
+            document.getElementById('checkoutBtn').disabled = false;
+        }
+
+        // Remove from cart
+        function removeFromCart(productId) {
+            delete cart[productId];
+            updateCart();
+        }
+
+        // Show notification
+        function showNotification(message) {
+            const notification = document.createElement('div');
+            notification.className = 'notification';
+            notification.textContent = message;
+            document.body.appendChild(notification);
+            setTimeout(() => notification.remove(), 3000);
+        }
+
+        // Checkout via WhatsApp
+        function checkout() {
+            const items = Object.values(cart);
+            if (items.length === 0) return;
+
+            let subtotal = 0;
+            let message = "Halo! 👋 Saya ingin memesan Kuih Raya berikut:\n\n";
+
+            items.forEach(item => {
+                const itemTotal = item.price * item.quantity;
+                subtotal += itemTotal;
+                message += `• ${item.name}\n  Harga: RM ${item.price.toFixed(2)} × ${item.quantity} = RM ${itemTotal.toFixed(2)}\n\n`;
+            });
+
+            const total = subtotal + SHIPPING_COST;
+            message += `---\n`;
+            message += `Subtotal: RM ${subtotal.toFixed(2)}\n`;
+            message += `Pengiriman: RM ${SHIPPING_COST.toFixed(2)}\n`;
+            message += `Total: RM ${total.toFixed(2)}\n\n`;
+            message += `Mohon konfirmasi ketersediaan dan pengiriman. Terima kasih!`;
+
+            const encodedMessage = encodeURIComponent(message);
+            const whatsappUrl = `https://wa.me/${WHATSAPP_PLACEHOLDER.replace(/[^0-9]/g, '')}?text=${encodedMessage}`;
+            window.open(whatsappUrl, '_blank');
+        }
+
+        // Event listeners
+        function setupEventListeners() {
+            document.getElementById('checkoutBtn').addEventListener('click', checkout);
+        }
+
+        // Start
+        init();
+    </script>
+</body>
+</html>
