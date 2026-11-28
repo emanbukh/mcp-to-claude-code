@@ -5,10 +5,10 @@
     "provider": "github",
     "url": "https://github.com/emanbukh/mcp-to-claude-code",
     "branch": "main",
-    "last_verified_code_commit": null
+    "last_verified_code_commit": "344ef5874b92eed01e75027ebdd704b4e9ca4cf3"
   },
   "development": {
-    "checkpoint_node": null,
+    "checkpoint_node": "mac-mini",
     "current_objective": "Upgrade IUCos to persistent cross-machine development ecosystem (Master Spec v2.0)",
     "current_task_id": null,
     "status": "IN_PROGRESS",
@@ -27,7 +27,7 @@
       "GitHub repo created (private)"
     ],
     "pending_tasks": [
-      "P0: Checkpoint/resume skills",
+      "P0: Checkpoint/resume skills — DONE",
       "P1-spec-v2: Persistent Coolify deployment",
       "P1-spec-v2: Hermes migration to Coolify",
       "P2-spec-v2: Multi-machine node runner",
@@ -36,7 +36,7 @@
       "P5-spec-v2: Optimization and hardening"
     ],
     "blockers": [],
-    "next_action": "Complete P0 checkpoint, push to GitHub, verify MacBook can resume"
+    "next_action": "On MacBook: git clone, npm install, run /resume. Then continue with P1 (Coolify deployment)"
   },
   "hermes": {
     "outstanding_run_ids": [],
@@ -58,9 +58,9 @@
     }
   ],
   "handover": {
-    "from_node": null,
-    "to_node": null,
-    "checkpoint_timestamp": null,
-    "safe_to_shutdown": false
+    "from_node": "mac-mini",
+    "to_node": "macbook",
+    "checkpoint_timestamp": "2026-11-28T20:30:00Z",
+    "safe_to_shutdown": true
   }
 }
