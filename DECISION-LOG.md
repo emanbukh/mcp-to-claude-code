@@ -217,3 +217,27 @@ Alternative (configurable) deferred to P3: hardcoded limit is safer until live b
 New 8th MCP tool returning the full task tree: children, progress events, state transitions, logs, and cost summary.
 Alternative (extend claude_result) was rejected: claude_result returns the execution result; progress is a separate concern with different data shape and use cases.
 Alternative (separate tools for each data type) was rejected as fragmented: a single progress tool with a comprehensive response is easier for callers to discover and use.
+
+## DECISION-044: Separate Parent/Child Scheduling Pools [P2-R4 / P2-R4-P1]
+`TaskRunner` maintains independent `activeParents` and `activeChildren` counters. `isChildTask()` classifies hermes tasks with a `parent_task_id` as children; all others are parents.
+Rationale: a single shared counter caused deadlock when `maxConcurrent=1`. The parent task held the slot while waiting for a child, but the child could never start because the slot was taken. Separate pools eliminate this class of deadlock.
+Alternative (single counter with dynamic ceiling expansion) was rejected: more complex, harder to reason about under concurrent dispatch.
+Production server initialized as `TaskRunner(store, runners, 1, 1)` — one slot per tier.
+
+## DECISION-045: Workspace `--in` Enforcement Tested in Delegation Context [P2-R4 / P2-R4-P2]
+`HermesAdapter.buildArgs()` `--in <workspaceDir>` is now explicitly tested in the delegation test file, not only in isolation.
+Rationale: workspace enforcement is only meaningful when invoked through the delegation path. Testing it in isolation left the integration gap unverified.
+Tests verify both inclusion (when workspaceDir configured) and absence (when not configured).
+
+## DECISION-046: Task-Scoped Delegation Tokens (`dtkn_*`) [P2-R4 / P2-R4-P4]
+`DelegationManager.createDelegationToken(parentTaskId)` issues `dtkn_<uuid>` tokens scoped to a single parent task with `expiresAt = now + parent.timeout`.
+Rationale: the global `MCP_AUTH_TOKEN` grants authority for any operation. A subprocess should only be able to delegate on behalf of the specific parent task it was spawned for, and only until that task times out.
+Alternative (no task-scoped tokens; use bearer token only) was used through P2-R3 and found insufficient for production: a leaked or reused token could impersonate any parent.
+Alternative (database-backed tokens) was deferred: in-memory tokens satisfy P2 requirements; persistence can be added when multi-process or multi-instance deployment is required.
+Tokens are invalidated by expiry, explicit revocation, or parent task leaving RUNNING state.
+
+## DECISION-047: Orphan Child Cancellation on Startup Reconciliation [P2-R4 / P2-R4-P5]
+`reconcileOnStartup()` cancels QUEUED child tasks whose parent is in INTERRUPTED, CANCELLED, or FAILED state.
+Rationale: a restarted server should not re-dispatch work for a delegation chain that already failed. Orphaned children consuming capacity is a correctness issue, not just a resource waste.
+Alternative (re-queue orphaned children anyway; let them fail naturally) was rejected: orphaned children cannot produce a valid result without a running parent. Re-queueing them misleads observers and wastes concurrency slots.
+The check runs after RUNNING tasks are marked INTERRUPTED, ensuring freshly interrupted parents are caught in the same reconciliation pass.

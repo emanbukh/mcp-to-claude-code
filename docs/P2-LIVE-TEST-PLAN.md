@@ -52,4 +52,15 @@ Create synthetic workspace at `runtime/test-workspace/` with 3 small text files:
 - [ ] iucos-executor Hermes profile created
 - [ ] Test workspace created
 - [ ] `LIVE_EXECUTION_ENABLED=true` set in server environment (required — claude/hermes modes are blocked by default)
-- [ ] `MCP_AUTH_TOKEN=<secret>` set if deploying with token protection (optional for local test, required for any shared deployment)
+- [ ] `MCP_AUTH_TOKEN=<secret>` set (required — startup fails if live execution enabled without token)
+
+## P2-R4 Additions
+
+### Delegation Tokens Required
+Claude Code subprocesses will receive a task-scoped `dtkn_*` delegation token in their system prompt once token wiring to `/internal/delegate` is complete (P2-R4-P4 follow-up). Until then, the global `MCP_AUTH_TOKEN` is used.
+
+### Separate Scheduling Prevents Deadlock
+The server now uses `maxParents=1 maxChildren=1` separate scheduling pools. Claude parent and Hermes child tasks can run concurrently without deadlock. No special configuration needed.
+
+### Orphan Cleanup on Restart
+If the server is restarted mid-test, any QUEUED Hermes child tasks whose parent was INTERRUPTED will be cancelled automatically on startup reconciliation rather than re-dispatched.

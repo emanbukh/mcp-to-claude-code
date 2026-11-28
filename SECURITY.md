@@ -178,6 +178,36 @@ Hermes execution mode is only available through the DelegationManager (invoked b
 - Hermes tasks can only be created via `POST /internal/delegate` from an authenticated Claude Code subprocess
 - Consequence: all Hermes work is orchestrated by Claude; external callers cannot bypass the orchestration layer
 
+### Separate Parent/Child Scheduling Pools (P2-R4-P1)
+
+Parent and child tasks compete for independent concurrency slots, preventing deadlock.
+
+- `TaskRunner` tracks `activeParents` and `activeChildren` separately
+- `isChildTask()` identifies hermes tasks with a `parent_task_id` as children; all others are parents
+- Production server configured as `TaskRunner(store, runners, 1, 1)` — one slot per tier
+- A parent holding its slot cannot block a child from starting; each tier queues independently
+- Consequence: the classic deadlock (parent waits for child, child waits for parent's slot) is eliminated
+
+### Task-Scoped Delegation Tokens (P2-R4-P4)
+
+Subprocess delegation authority is scoped to a specific parent task with automatic expiry.
+
+- `DelegationManager.createDelegationToken(parentTaskId)` issues `dtkn_<uuid>` tokens
+- Token stores: `parentTaskId`, `projectId`, `traceId`, `expiresAt = now + parent.timeout`
+- `validateDelegationToken()` checks expiry and re-verifies parent is still RUNNING
+- `revokeDelegationToken()` invalidates immediately on task completion or cancellation
+- Tokens are in-memory; they do not survive server restart (no persistent token store)
+- Consequence: a compromised or leaked delegation token is scoped to one parent and expires with its timeout
+
+### Orphan Cancellation on Reconciliation (P2-R4-P5)
+
+Child tasks whose parent is in a terminal failure state are cancelled on startup reconciliation.
+
+- `reconcileOnStartup()` iterates re-queued tasks and checks parent status
+- Children with INTERRUPTED, CANCELLED, or FAILED parents are cancelled immediately
+- Prevents orphaned children from consuming capacity after a server restart
+- Returns `cancelledOrphans` array for observability
+
 ### Progress Observability (R2-F06)
 
 The `claude_progress` MCP tool exposes the full task tree including delegation lifecycle.
@@ -266,8 +296,19 @@ The `claude_progress` MCP tool exposes the full task tree including delegation l
 | Production E2E: claude_progress tree (R2-F06) | tests/integration/production-e2e.test.ts | PASS — 2 children, cost |
 | Production E2E: live exec gate (R2-F02) | tests/integration/production-e2e.test.ts | PASS — isError: true |
 | HTTP E2E: 8 tools, auth, hermes blocked, progress (R2-F01/F06) | /tmp/p2r3-http-e2e-output.txt | PASS — all 9 assertions |
+| Parent/child run concurrently with separate pools (P2-R4-P1) | tests/unit/task-runner.test.ts | PASS — no deadlock |
+| Orphaned children cancelled on reconciliation (P2-R4-P5) | tests/unit/task-runner.test.ts | PASS — cancelledOrphans populated |
+| Live-exec gate on reconcile dispatch (P2-R4-P5) | tests/unit/task-runner.test.ts | PASS — paid tasks skipped |
+| Delegation token created for RUNNING parent (P2-R4-P4) | tests/unit/delegation.test.ts | PASS — dtkn_ prefix |
+| Delegation token rejected for non-RUNNING parent (P2-R4-P4) | tests/unit/delegation.test.ts | PASS — throws |
+| Delegation token expired rejected (P2-R4-P4) | tests/unit/delegation.test.ts | PASS — returns null |
+| Delegation token revoked after revoke() (P2-R4-P4) | tests/unit/delegation.test.ts | PASS — returns null |
+| Full delegation chain through production HTTP (P2-R4-P3) | tests/integration/production-http.test.ts | PASS — EXECUTION_COMPLETED |
+| Unauthorized project rejected through HTTP (P2-R4-P3) | tests/integration/production-http.test.ts | PASS — isError: true |
+| Direct hermes rejected through HTTP (P2-R4-P3) | tests/integration/production-http.test.ts | PASS — isError: true |
+| Delegation events verified in E2E progress (P2-R4-P6) | tests/integration/production-e2e.test.ts | PASS — delegation_requested + delegation_completed |
 
-## Mandatory Gates (P2-R3 Status)
+## Mandatory Gates (P2-R4 Status)
 
 | Gate | Status |
 |------|--------|
@@ -293,4 +334,9 @@ The `claude_progress` MCP tool exposes the full task tree including delegation l
 | Startup refuses live exec without auth token | PASS (R2-F02) |
 | Hermes profile existence check | PASS (R2-F03) |
 | Progress tool auth-gated | PASS (R2-F06) |
+| Separate parent/child scheduling pools (no deadlock) | PASS (P2-R4-P1) |
+| Task-scoped delegation tokens with expiry | PASS (P2-R4-P4) |
+| Orphan child cancellation on reconciliation | PASS (P2-R4-P5) |
+| Production HTTP integration validated | PASS (P2-R4-P3) |
+| Delegation lifecycle events verified in E2E | PASS (P2-R4-P6) |
 | Original source integrity | N/A (ASP not connected in P1/P2) |

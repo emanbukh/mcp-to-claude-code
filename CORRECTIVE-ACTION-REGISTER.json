@@ -726,6 +726,113 @@
         "MAX_CHILDREN_PER_PARENT is a compile-time constant; changing requires code edit",
         "Cancellation propagation relies on timeout mechanism; no explicit child cancel-on-parent-cancel"
       ]
+    },
+    {
+      "finding_id": "P2-R4-P1",
+      "phase": "P2-R4",
+      "severity": "HIGH",
+      "root_cause": "TaskRunner maintained a single concurrency counter shared between parent tasks (claude) and child tasks (hermes). With maxConcurrent=1, a running parent would fill the slot while waiting for a child to complete, but the child could never start because the slot was taken — a deadlock.",
+      "correction": "TaskRunner now tracks activeParents and activeChildren independently. Constructor accepts maxParents and maxChildren as separate parameters. isChildTask() predicate identifies hermes tasks with parent_task_id. Production server initialized as TaskRunner(store, runners, 1, 1). Queuing decisions consult the appropriate counter.",
+      "files_modified": [
+        "src/task-runner.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > parent and child can run concurrently with maxParents=1 maxChildren=1"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "maxParents and maxChildren are constructor params; not yet exposed as runtime config"
+      ]
+    },
+    {
+      "finding_id": "P2-R4-P2",
+      "phase": "P2-R4",
+      "severity": "MEDIUM",
+      "root_cause": "HermesAdapter --in workspace flag was present but not tested in the delegation context. The workspace enforcement path was tested only in isolation.",
+      "correction": "New test suite 'HermesAdapter workspace enforcement' in delegation.test.ts verifies --in is included when workspaceDir is configured and absent when not configured.",
+      "files_modified": [
+        "tests/unit/delegation.test.ts"
+      ],
+      "regression_tests": [
+        "HermesAdapter workspace enforcement > buildArgs includes --in with workspace directory",
+        "HermesAdapter workspace enforcement > buildArgs without workspace does not include --in"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "P2-R4-P3",
+      "phase": "P2-R4",
+      "severity": "HIGH",
+      "root_cause": "Production E2E tests used MCP InMemoryTransport, bypassing the real Express HTTP stack. HTTP middleware, session management, body parsing, and transport lifecycle were untested.",
+      "correction": "New test file tests/integration/production-http.test.ts stands up a real Express server on a random port, connects an MCP client via StreamableHTTPClientTransport, and exercises the full delegation chain plus auth rejection through the actual HTTP layer. Uses createOrchestratorRunner with the real DelegationManager.",
+      "files_modified": [
+        "tests/integration/production-http.test.ts"
+      ],
+      "regression_tests": [
+        "Production HTTP Integration > full delegation chain through production HTTP path",
+        "Production HTTP Integration > rejects unauthorized project through HTTP",
+        "Production HTTP Integration > rejects direct hermes through HTTP"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Uses mock runners; real binary invocation tested only after P2-C approval"
+      ]
+    },
+    {
+      "finding_id": "P2-R4-P4",
+      "phase": "P2-R4",
+      "severity": "HIGH",
+      "root_cause": "Internal delegation API used only the global MCP_AUTH_TOKEN. Any subprocess knowing this token could delegate on behalf of any parent task. No expiry was tied to the parent task's timeout.",
+      "correction": "DelegationManager.createDelegationToken(parentTaskId) issues dtkn_<uuid> tokens storing parentTaskId, projectId, traceId, expiresAt = now + parent.timeout. validateDelegationToken() checks expiry and re-verifies parent is RUNNING. revokeDelegationToken() invalidates immediately. All token state is in-memory.",
+      "files_modified": [
+        "src/delegation.ts"
+      ],
+      "regression_tests": [
+        "DelegationManager > createDelegationToken returns a valid token for a RUNNING parent",
+        "DelegationManager > createDelegationToken rejects non-RUNNING parent",
+        "DelegationManager > validateDelegationToken rejects expired token",
+        "DelegationManager > revokeDelegationToken invalidates the token",
+        "DelegationManager > validateDelegationToken rejects token when parent is no longer RUNNING"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Delegation tokens are in-memory only; they do not survive server restart",
+        "createDelegationToken not yet wired into the /internal/delegate endpoint"
+      ]
+    },
+    {
+      "finding_id": "P2-R4-P5",
+      "phase": "P2-R4",
+      "severity": "MEDIUM",
+      "root_cause": "reconcileOnStartup() re-queued QUEUED tasks without checking whether their parent was in a terminal failure state. Orphaned children could re-enter the queue after restart and consume capacity for work that could never complete.",
+      "correction": "reconcileOnStartup() now iterates re-queued tasks and cancels any child task whose parent is in INTERRUPTED, CANCELLED, or FAILED state. Returns cancelledOrphans array. Live-exec gate already prevented dispatching paid tasks; test added to verify that path.",
+      "files_modified": [
+        "src/task-runner.ts"
+      ],
+      "regression_tests": [
+        "TaskRunner > reconcileOnStartup cancels orphaned children whose parent is INTERRUPTED",
+        "TaskRunner > reconcileOnStartup logs skip for paid tasks when live execution is disabled"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": []
+    },
+    {
+      "finding_id": "P2-R4-P6",
+      "phase": "P2-R4",
+      "severity": "LOW",
+      "root_cause": "claude_progress tool returned a snapshot but delegation lifecycle events (delegation_requested, delegation_completed) were not asserted in production E2E tests. Event completeness was untested.",
+      "correction": "New production E2E test asserts that after a full parent+child delegation cycle, the progress event stream contains both delegation_requested and delegation_completed event types.",
+      "files_modified": [
+        "tests/integration/production-e2e.test.ts"
+      ],
+      "regression_tests": [
+        "Production E2E: delegation through MCP > claude_progress shows delegation_requested and delegation_completed events"
+      ],
+      "test_status": "PASS",
+      "remaining_limitations": [
+        "Event types verified; event payload schema not yet asserted"
+      ]
     }
   ]
 }
