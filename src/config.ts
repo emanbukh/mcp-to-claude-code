@@ -10,6 +10,7 @@ export interface Config {
   logLevel: string;
   liveExecutionEnabled: boolean;
   authToken: string | null;
+  tunnelAuth: boolean;
 }
 
 export function loadConfig(): Config {
@@ -38,5 +39,6 @@ export function loadConfig(): Config {
     logLevel: process.env.LOG_LEVEL ?? "info",
     liveExecutionEnabled: process.env.LIVE_EXECUTION_ENABLED === "true",
     authToken: process.env.MCP_AUTH_TOKEN ?? null,
+    tunnelAuth: process.env.TUNNEL_AUTH === "true",
   };
 }

@@ -2,7 +2,7 @@ import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import fs from "fs";
 import path from "path";
 import net from "net";
@@ -53,9 +53,10 @@ function createMcpServer(
 async function main(): Promise<void> {
   const config = loadConfig();
 
-  // R2-F02: Require auth token when live execution is enabled
-  if (config.liveExecutionEnabled && !config.authToken) {
-    console.error("FATAL: LIVE_EXECUTION_ENABLED=true requires MCP_AUTH_TOKEN to be set");
+  // R2-F02: Require auth when live execution is enabled
+  // Auth can be provided via MCP_AUTH_TOKEN (bearer) or TUNNEL_AUTH=true (OpenAI Secure Tunnel)
+  if (config.liveExecutionEnabled && !config.authToken && !config.tunnelAuth) {
+    console.error("FATAL: LIVE_EXECUTION_ENABLED=true requires MCP_AUTH_TOKEN or TUNNEL_AUTH=true");
     process.exit(1);
   }
 
@@ -97,7 +98,8 @@ async function main(): Promise<void> {
     ["mock", mockRunner],
     ["hermes", hermesAdapter.toRunner()],
   ]);
-  const taskRunner = new TaskRunner(store, runners, 1, 1, auth);
+  const artifactDir = path.join(config.runtimeDir, "artifacts");
+  const taskRunner = new TaskRunner(store, runners, 1, 1, auth, artifactDir);
   taskRunner.setLiveExecutionEnabled(config.liveExecutionEnabled);
 
   const delegation = new DelegationManager(store, taskRunner, auth);
@@ -122,6 +124,33 @@ async function main(): Promise<void> {
   }
   if (reconciled.requeued.length > 0) {
     console.log(`Reconciled: ${reconciled.requeued.length} queued tasks re-dispatched`);
+  }
+
+  // Register existing kuih-raya artifact if the file exists
+  const kuihPath = path.join(config.runtimeDir, "..", "kuih-raya-storefront", "index.html");
+  if (fs.existsSync(kuihPath)) {
+    const kuihArtifactDir = path.join(config.runtimeDir, "artifacts", "iucos", "task-a3026c84-81dc-41be-a1b4-74849aea5a3a", "deliverables");
+    const destPath = path.join(kuihArtifactDir, "index.html");
+    if (!fs.existsSync(destPath)) {
+      fs.mkdirSync(kuihArtifactDir, { recursive: true });
+      fs.copyFileSync(kuihPath, destPath);
+    }
+    const relPath = path.relative(path.join(config.runtimeDir, "artifacts"), destPath);
+    const existing = store.getArtifactByPath("iucos", relPath);
+    if (!existing) {
+      const content = fs.readFileSync(destPath);
+      const sha256 = createHash("sha256").update(content).digest("hex");
+      store.registerArtifact({
+        task_id: "task-a3026c84-81dc-41be-a1b4-74849aea5a3a",
+        project_id: "iucos",
+        filename: "index.html",
+        path: relPath,
+        sha256,
+        size_bytes: content.length,
+        content_type: "text/html",
+      });
+      console.log("Registered existing kuih-raya artifact");
+    }
   }
 
   // Create Express app

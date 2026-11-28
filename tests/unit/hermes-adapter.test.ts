@@ -93,7 +93,7 @@ describe("HermesAdapter", () => {
 
     expect(result.success).toBe(false);
     expect(result.summary).toContain("incomplete");
-    expect(result.warnings).toContain("Missing end event — output may be truncated");
+    expect(result.warnings).toContain("Missing terminal event — output may be truncated");
   });
 
   it("handles empty stdout as failure", async () => {

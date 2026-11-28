@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readdirSync, statSync, readFileSync, existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { TaskStore, TaskRow } from "./task-store.js";
 import { TaskStatus, RunnerResultSchema } from "./schemas.js";
 import { redactSecrets } from "./security.js";
@@ -32,8 +35,9 @@ export class TaskRunner {
   private maxChildren: number;
   private liveExecutionEnabled: boolean;
   private auth?: ProjectAuth;
+  private artifactDir?: string;
 
-  constructor(store: TaskStore, runners: Map<string, ExecutionRunner>, maxParents = 1, maxChildren?: number, auth?: ProjectAuth) {
+  constructor(store: TaskStore, runners: Map<string, ExecutionRunner>, maxParents = 1, maxChildren?: number, auth?: ProjectAuth, artifactDir?: string) {
     this.store = store;
     this.runners = runners;
     // If maxChildren is not provided, use maxParents for both (backward compat)
@@ -41,6 +45,7 @@ export class TaskRunner {
     this.maxChildren = maxChildren ?? maxParents;
     this.liveExecutionEnabled = true;
     this.auth = auth;
+    this.artifactDir = artifactDir;
   }
 
   setLiveExecutionEnabled(enabled: boolean): void {
@@ -109,7 +114,7 @@ export class TaskRunner {
   private async _runTask(taskId: string, task: TaskRow, runner: ExecutionRunner, claimFrom?: TaskStatus): Promise<void> {
     // Atomic claim: transition to RUNNING via CAS
     const fromStatus = claimFrom ?? TaskStatus.QUEUED;
-    const claimed = this.store.claimTask(taskId, fromStatus);
+    const claimed = this.store.claimTask(taskId, fromStatus, task.execution_mode);
     if (!claimed) {
       this.store.appendLog(taskId, "info", `Task claim failed (expected status ${fromStatus}), skipping execution`);
       return;
@@ -219,6 +224,12 @@ export class TaskRunner {
         this.store.recordProgress(taskId, "execution_completed");
         this.store.appendLog(taskId, "info", "Execution completed successfully");
         this.store.updateStatus(taskId, TaskStatus.EXECUTION_COMPLETED, extra);
+
+        // Auto-register artifacts from the task's artifact directory
+        if (this.artifactDir) {
+          const taskArtifactDir = join(this.artifactDir, task.project_id, taskId);
+          this.scanAndRegisterArtifacts(taskId, task.project_id, taskArtifactDir);
+        }
       } else {
         this.store.recordProgress(taskId, "execution_failed", redactSecrets(runnerResult.summary));
         this.store.appendLog(taskId, "error", `Execution failed: ${redactSecrets(runnerResult.summary)}`);
@@ -291,6 +302,55 @@ export class TaskRunner {
 
       this.drainQueue();
     }
+  }
+
+  private scanAndRegisterArtifacts(taskId: string, projectId: string, artifactDir: string): void {
+    if (!existsSync(artifactDir)) return;
+
+    const files = this.walkDir(artifactDir);
+    for (const filePath of files) {
+      const stat = statSync(filePath);
+      if (!stat.isFile() || stat.size === 0) continue;
+
+      const content = readFileSync(filePath);
+      const sha256 = createHash("sha256").update(content).digest("hex");
+      const relativePath = relative(this.artifactDir!, filePath);
+      const filename = filePath.split("/").pop() ?? "";
+      const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+
+      const mimeTypes: Record<string, string> = {
+        html: "text/html", css: "text/css", js: "application/javascript",
+        ts: "text/typescript", json: "application/json", md: "text/markdown",
+        yaml: "text/yaml", yml: "text/yaml", xml: "text/xml",
+        sql: "text/sql", txt: "text/plain", csv: "text/csv",
+        pdf: "application/pdf", png: "image/png", jpg: "image/jpeg",
+        jpeg: "image/jpeg", zip: "application/zip",
+      };
+
+      // Skip if already registered
+      const existing = this.store.getArtifactByPath(projectId, relativePath);
+      if (existing) continue;
+
+      this.store.registerArtifact({
+        task_id: taskId,
+        project_id: projectId,
+        filename,
+        path: relativePath,
+        sha256,
+        size_bytes: stat.size,
+        content_type: mimeTypes[ext] ?? "application/octet-stream",
+      });
+    }
+  }
+
+  private walkDir(dir: string): string[] {
+    const results: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) results.push(...this.walkDir(full));
+      else if (entry.isFile()) results.push(full);
+    }
+    return results;
   }
 
   /**

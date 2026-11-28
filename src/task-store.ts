@@ -400,11 +400,18 @@ export class TaskStore {
    * Atomically claim a task for execution using CAS (compare-and-swap).
    * Returns true if the claim succeeded (task was in expected status and is now RUNNING).
    */
-  claimTask(taskId: string, fromStatus: TaskStatus): boolean {
+  claimTask(taskId: string, fromStatus: TaskStatus, executor?: string): boolean {
     const now = new Date().toISOString();
+    const setClauses = ["status = ?", "updated_at = ?", "started_at = ?"];
+    const params: unknown[] = [TaskStatus.RUNNING, now, now];
+    if (executor) {
+      setClauses.push("executor = ?");
+      params.push(executor);
+    }
+    params.push(taskId, fromStatus);
     const result = this.db.prepare(
-      "UPDATE tasks SET status = ?, updated_at = ?, started_at = ? WHERE task_id = ? AND status = ?"
-    ).run(TaskStatus.RUNNING, now, now, taskId, fromStatus);
+      `UPDATE tasks SET ${setClauses.join(", ")} WHERE task_id = ? AND status = ?`
+    ).run(...params);
     if (result.changes > 0) {
       this.recordTransition(taskId, fromStatus, TaskStatus.RUNNING, "Atomic claim");
       return true;

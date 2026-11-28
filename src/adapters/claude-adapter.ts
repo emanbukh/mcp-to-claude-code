@@ -136,6 +136,13 @@ export class ClaudeAdapter {
     contract.push(`- Timeout: ${task.timeout}s`);
     if (task.budget_usd) contract.push(`- Budget: $${task.budget_usd}`);
 
+    // Create artifact output directory and add to contract
+    const taskArtifactDir = path.join(this.config.runtimeDir ?? "./runtime", "artifacts", task.project_id, task.task_id, "deliverables");
+    fs.mkdirSync(taskArtifactDir, { recursive: true });
+    contract.push(``, `## Output Directory`);
+    contract.push(`Save ALL generated files to: ${taskArtifactDir}`);
+    contract.push(`Do not create files outside this directory.`);
+
     const prompt = contract.join("\n");
 
     // Use -p directly — the subprocess runner doesn't use shell so no arg limit issues
@@ -147,7 +154,12 @@ export class ClaudeAdapter {
       // Env is filtered by SubprocessRunner (no secrets leak).
       // Workspace is restricted via --add-dir.
       "--dangerously-skip-permissions",
+      // Skip hooks, skills, plugins — prevents brainstorming intercept
+      "--bare",
     ];
+
+    // Add artifact directory for Claude to write to
+    args.push("--add-dir", taskArtifactDir);
 
     if (this.config.model) args.push("--model", this.config.model);
     if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));
@@ -171,6 +183,19 @@ export class ClaudeAdapter {
       fs.mkdirSync(workspaceDir, { recursive: true });
       args.push("--add-dir", workspaceDir);
     }
+
+    // Autonomous execution policy — prevent brainstorming/interactive workflows
+    appendParts.push([
+      `## Execution Policy: AUTONOMOUS`,
+      `This is a remote MCP task. Execute autonomously:`,
+      `- Do NOT enter brainstorming workflows`,
+      `- Do NOT request visual companion approval`,
+      `- Do NOT stop after presenting a plan`,
+      `- Make reasonable implementation decisions`,
+      `- Create the requested deliverables directly`,
+      `- Save output files to the designated Output Directory`,
+      `- If essential information is missing, return a JSON error with "clarification_required": true`,
+    ].join("\n"));
 
     // Delegation interface — tell Claude Code how to delegate to Hermes
     if (this.config.port) {
