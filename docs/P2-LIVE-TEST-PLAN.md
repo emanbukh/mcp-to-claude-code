@@ -1,39 +1,47 @@
 # P2-C — Controlled Live Test Plan
 
-## Status: DELEGATION CHAIN VERIFIED WITH SYNTHETIC EXECUTABLES — Live execution awaiting owner approval
+## Status: READY FOR OWNER APPROVAL
 
-## Production Acceptance (2026-11-28)
-Delegation chain verified end-to-end using `tests/integration/production-process.test.ts`:
-- `src/index.js` started as actual OS child process
-- Synthetic Claude (`scripts/mock-claude-delegating.sh`) calls real `/internal/delegate` endpoint with `dtkn_*` token
-- Synthetic Hermes (`scripts/mock-hermes-extraction.sh`) returns wrong data first (rejected), correct data second
-- Final result `word_count=42` confirmed
-- No shared secret bypass: delegation token is the only accepted credential for `/internal/delegate`
-- 185/185 tests pass. Build clean. $0 cost.
+## Synthetic Verification Complete (2026-11-28)
+- Production process-level E2E: `src/index.js` as child process, synthetic executables, full delegation chain
+- Incorrect→correction flow verified with actual parsed data values
+- 190 tests pass, $0 cost
 
-### Updated Live Test Prerequisites
-- [ ] Owner approves Hermes profile creation (`iucos-executor`)
-- [ ] Owner approves budget ($0.50 max)
-- [ ] `LIVE_EXECUTION_ENABLED=true` set (required — claude/hermes modes blocked by default)
-- [ ] `MCP_AUTH_TOKEN=<secret>` set (required — startup fails without token when live execution enabled)
-- [ ] iucos-executor Hermes profile registered at `~/.hermes/profiles/iucos-executor.yaml`
-- [ ] Test workspace created at `runtime/test-workspace/` with 3 small .txt files
+## Owner Approval Required
 
-## Objective
-Demonstrate: MCP → Claude Code → Hermes → DeepSeek V4 Flash → Validation → Structured Result
+Before live execution, the owner must explicitly approve:
 
-## Test Setup
-Create synthetic workspace at `runtime/test-workspace/` with 3 small text files:
-- `doc1.txt`: "The ASP framework defines 62 capabilities across 5 domains."
-- `doc2.txt`: "Architecture Decision Record 001: Use event-driven messaging."
-- `doc3.txt`: "Process P-001: Requirements gathering involves 4 steps."
+1. **Create Hermes profile** `iucos-executor`:
+   ```bash
+   hermes profile create iucos-executor \
+     --no-credentials --no-skills \
+     --description "IUCos execution agent — restricted MCP task delegation"
+   # Then apply config:
+   cp config/hermes-iucos-profile.yaml ~/.hermes/profiles/iucos-executor/config.yaml
+   ```
+
+2. **Authorize budget**: $0.50 USD maximum for one test mission
+
+3. **Set environment**:
+   ```bash
+   export MCP_AUTH_TOKEN="<chosen-secret>"
+   export LIVE_EXECUTION_ENABLED=true
+   ```
+
+## Test Documents
+
+Three synthetic files in `runtime/test-workspace/`:
+- `doc1.txt`: 9 words — "The ASP framework defines 62 capabilities across 5 domains."
+- `doc2.txt`: 7 words — "Architecture Decision Record 001: Use event-driven messaging."
+- `doc3.txt`: 7 words — "Process P-001: Requirements gathering involves 4 steps."
+- **Total: 23 words** (deterministic verification target)
 
 ## Test Task
 ```json
 {
   "project_id": "iucos",
   "objective": "Extract structured metadata from 3 test documents",
-  "instructions": "Read each .txt file. Extract: filename, word count, key entities, one-sentence summary. Return as JSON array.",
+  "instructions": "Read each .txt file in the workspace. For each file, extract: filename, word count, key entities, one-sentence summary. Return results as a JSON array.",
   "execution_mode": "claude",
   "timeout": 120,
   "budget_usd": 0.50,
@@ -42,42 +50,49 @@ Create synthetic workspace at `runtime/test-workspace/` with 3 small text files:
 ```
 
 ## Expected Chain
-1. MCP receives task → SQLite → Claude adapter
-2. Claude Code delegates to Hermes for document reading
-3. Hermes reads 3 files → extracts metadata → returns JSON
-4. Claude Code validates against source → returns to MCP
-5. MCP stores result with usage
+1. MCP server receives task → SQLite → Claude adapter spawns `claude -p`
+2. Claude Code reads CLAUDE.md → delegates extraction to Hermes via `/internal/delegate`
+3. Hermes (`hermes -p iucos-executor chat --oneshot --format stream-json --in <workspace>`)
+4. Hermes reads files → extracts metadata → returns stream-json with end event
+5. Claude Code retrieves child result → validates word counts against source
+6. Claude Code returns consolidated verified result
+7. MCP stores with separate Claude/Hermes usage → retrievable via claude_progress
 
-## Budget
-- Maximum: $0.50 USD
-- Expected: ~$0.05-0.15 (haiku orchestration + DeepSeek extraction)
+## Proposed Limits
+| Parameter | Value | Enforcement |
+|-----------|-------|-------------|
+| Budget | $0.50 | `--max-budget-usd 0.50` (Claude CLI estimated cost cap, NOT provider billing) |
+| Claude max turns | 10 | `--max-turns 10` |
+| Hermes max turns | 30 | `--max-turns 30` |
+| Hermes run budget | 60s | `--run-budget 60` (wall-clock, NOT cost) |
+| Parent timeout | 120s | AbortController + SIGTERM→SIGKILL |
+| Active parents | 1 | TaskRunner.maxParents |
+| Active children | 1 | TaskRunner.maxChildren |
 
-## Limits
-- Timeout: 120s | Claude max turns: 10 | Hermes max turns: 30 | Hermes run budget: 60s
+## Budget Disclosure
+- `--max-budget-usd` is Claude Code's **client-side cost estimate**, not actual provider billing
+- `--run-budget` is Hermes's **wall-clock time limit**, not a spending cap
+- **No hard aggregate spending cap** is enforceable across both Claude and Hermes
+- Expected actual cost: ~$0.05-0.15 based on haiku + deepseek-v4-flash pricing
+- If cost tracking shows >$0.30, execution should be stopped manually
 
 ## Validation Criteria
 - [ ] Task reaches EXECUTION_COMPLETED
-- [ ] Result contains data for all 3 files
-- [ ] Word counts accurate (deterministic)
-- [ ] Usage shows Claude and Hermes costs separately
-- [ ] No secrets in result or logs
-- [ ] Total cost under $0.50
+- [ ] Result contains structured data for all 3 files
+- [ ] Word counts are correct: doc1=9, doc2=7, doc3=7, total=23
+- [ ] Usage reports show Claude and Hermes costs separately
+- [ ] No credentials in result or logs
+- [ ] Total reported cost under $0.50
+- [ ] Delegation tokens used (not shared bearer)
+- [ ] Parent-child trace IDs match
 
-## Prerequisites
-- [ ] Owner approves Hermes profile creation
-- [ ] Owner approves budget ($0.50 max)
-- [ ] iucos-executor Hermes profile created
-- [ ] Test workspace created
-- [ ] `LIVE_EXECUTION_ENABLED=true` set in server environment (required — claude/hermes modes are blocked by default)
-- [ ] `MCP_AUTH_TOKEN=<secret>` set (required — startup fails if live execution enabled without token)
+## Workspace Limitation
+The `--in` flag sets Hermes's working directory but does NOT provide filesystem isolation. The Hermes process can access files outside this directory. True isolation would require containerization. This limitation is documented and accepted for the controlled test.
 
-## P2-R4 Additions
-
-### Delegation Tokens Required
-Claude Code subprocesses will receive a task-scoped `dtkn_*` delegation token in their system prompt once token wiring to `/internal/delegate` is complete (P2-R4-P4 follow-up). Until then, the global `MCP_AUTH_TOKEN` is used.
-
-### Separate Scheduling Prevents Deadlock
-The server now uses `maxParents=1 maxChildren=1` separate scheduling pools. Claude parent and Hermes child tasks can run concurrently without deadlock. No special configuration needed.
-
-### Orphan Cleanup on Restart
-If the server is restarted mid-test, any QUEUED Hermes child tasks whose parent was INTERRUPTED will be cancelled automatically on startup reconciliation rather than re-dispatched.
+## After Test
+Live execution will be disabled unless the owner explicitly authorizes continued operation:
+```bash
+unset LIVE_EXECUTION_ENABLED
+# or
+export LIVE_EXECUTION_ENABLED=false
+```

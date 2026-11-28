@@ -1,13 +1,36 @@
 # PROPOSED — Do not apply without owner approval
-# Intended Hermes profile for IUCos execution
-
-# Profile name: iucos-executor
-description: "IUCos execution agent — restricted workspace for MCP task execution"
-description_auto: false
+#
+# Profile: iucos-executor
+# Purpose: Restricted execution agent for IUCos MCP task delegation
+# Provider: DeepSeek | Model: deepseek-v4-flash
+#
+# Creation command (requires owner approval):
+#   hermes profile create iucos-executor \
+#     --no-credentials \
+#     --no-skills \
+#     --description "IUCos execution agent — restricted workspace for MCP task delegation"
+#
+# After creation, apply this config:
+#   cp config/hermes-iucos-profile.yaml ~/.hermes/profiles/iucos-executor/config.yaml
+#
+# Profile selection syntax (verified 2026-11-28):
+#   hermes -p iucos-executor chat -q "..." --oneshot --format stream-json
+#
+# Key isolation properties:
+# - --no-credentials: no API keys copied from default profile
+# - --no-skills: no bundled skills (minimal attack surface)
+# - Workspace restricted via --in flag at invocation time
+# - No gateway, no messaging platforms, no browser
 
 model:
   default: deepseek-v4-flash
   provider: deepseek
+  base_url: ''
+
+fallback_providers: []
+
+toolsets:
+  - hermes-cli
 
 agent:
   max_turns: 30
@@ -16,18 +39,20 @@ agent:
   tool_use_enforcement: auto
   reasoning_effort: false
   verbose: false
+  disabled_toolsets: []
+  task_completion_guidance: true
+  environment_probe: false
+  coding_context: auto
 
 terminal:
   backend: local
   timeout: 120
   persistent_shell: false
-
-toolsets:
-  - hermes-cli
+  env_passthrough: []
 
 web:
-  backend: ""
-  search_backend: ""
+  backend: ''
+  search_backend: ''
 
 browser:
   engine: none
@@ -37,5 +62,10 @@ tool_output:
   max_bytes: 50000
   max_lines: 2000
 
-# IMPORTANT: Workspace must be restricted to project runtime directory
-# workspace: /Users/eb/Projects/mcp-to-claude-code/runtime/hermes-workspace
+# Workspace is enforced at invocation time via --in flag:
+#   hermes -p iucos-executor chat --in /Users/eb/Projects/mcp-to-claude-code/runtime/workspaces/hermes
+#
+# This is a working directory restriction, NOT filesystem isolation.
+# The Hermes process can still access files outside this directory.
+# True filesystem isolation would require containerization or OS-level sandboxing.
+# Documented limitation: working directory is not a security sandbox.
