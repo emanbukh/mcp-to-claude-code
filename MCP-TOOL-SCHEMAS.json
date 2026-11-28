@@ -1,187 +1,278 @@
 {
-  "generated_at": "2026-11-28T04:39:33.955Z",
+  "generated_at": "2026-11-28T06:01:45.337Z",
   "tool_count": 8,
   "tools": [
-    {
-      "name": "claude_cancel",
-      "description": "Cancel a running or queued task. Has no effect on already-completed or failed tasks.",
-      "inputSchema": {
-        "_def": {
-          "unknownKeys": "strip",
-          "catchall": {
-            "_def": {
-              "typeName": "ZodNever"
-            },
-            "~standard": {
-              "version": 1,
-              "vendor": "zod"
-            }
-          },
-          "typeName": "ZodObject"
-        },
-        "~standard": {
-          "version": 1,
-          "vendor": "zod"
-        },
-        "_cached": null
-      }
-    },
-    {
-      "name": "claude_files",
-      "description": "List or read registered artifact files. Use mode='list' to see artifacts, mode='read' to get file contents (max 1 MB).",
-      "inputSchema": {
-        "_def": {
-          "unknownKeys": "strip",
-          "catchall": {
-            "_def": {
-              "typeName": "ZodNever"
-            },
-            "~standard": {
-              "version": 1,
-              "vendor": "zod"
-            }
-          },
-          "typeName": "ZodObject"
-        },
-        "~standard": {
-          "version": 1,
-          "vendor": "zod"
-        },
-        "_cached": null
-      }
-    },
-    {
-      "name": "claude_health",
-      "description": "Check system health: Claude Code availability, Hermes connectivity, service status. No paid model calls.",
-      "inputSchema": {
-        "~standard": {
-          "vendor": "zod",
-          "version": 1
-        },
-        "def": {
-          "type": "object",
-          "shape": {}
-        }
-      }
-    },
-    {
-      "name": "claude_logs",
-      "description": "Retrieve execution logs for a task. Supports pagination via offset and limit.",
-      "inputSchema": {
-        "_def": {
-          "unknownKeys": "strip",
-          "catchall": {
-            "_def": {
-              "typeName": "ZodNever"
-            },
-            "~standard": {
-              "version": 1,
-              "vendor": "zod"
-            }
-          },
-          "typeName": "ZodObject"
-        },
-        "~standard": {
-          "version": 1,
-          "vendor": "zod"
-        },
-        "_cached": null
-      }
-    },
-    {
-      "name": "claude_progress",
-      "description": "Get detailed progress for a task including child delegations, events, usage, and corrections.",
-      "inputSchema": {
-        "_def": {
-          "unknownKeys": "strip",
-          "catchall": {
-            "_def": {
-              "typeName": "ZodNever"
-            },
-            "~standard": {
-              "version": 1,
-              "vendor": "zod"
-            }
-          },
-          "typeName": "ZodObject"
-        },
-        "~standard": {
-          "version": 1,
-          "vendor": "zod"
-        },
-        "_cached": null
-      }
-    },
-    {
-      "name": "claude_result",
-      "description": "Retrieve the full result of a completed task including output, artifacts, errors, warnings, and usage statistics.",
-      "inputSchema": {
-        "_def": {
-          "unknownKeys": "strip",
-          "catchall": {
-            "_def": {
-              "typeName": "ZodNever"
-            },
-            "~standard": {
-              "version": 1,
-              "vendor": "zod"
-            }
-          },
-          "typeName": "ZodObject"
-        },
-        "~standard": {
-          "version": 1,
-          "vendor": "zod"
-        },
-        "_cached": null
-      }
-    },
-    {
-      "name": "claude_status",
-      "description": "Get the current status of a submitted task. Returns status, executor, and timestamps.",
-      "inputSchema": {
-        "_def": {
-          "unknownKeys": "strip",
-          "catchall": {
-            "_def": {
-              "typeName": "ZodNever"
-            },
-            "~standard": {
-              "version": 1,
-              "vendor": "zod"
-            }
-          },
-          "typeName": "ZodObject"
-        },
-        "~standard": {
-          "version": 1,
-          "vendor": "zod"
-        },
-        "_cached": null
-      }
-    },
     {
       "name": "claude_task",
       "description": "Submit a structured task for async execution. Returns task_id and trace_id immediately. Use claude_status/claude_result to poll.",
       "inputSchema": {
-        "_def": {
-          "unknownKeys": "strip",
-          "catchall": {
-            "_def": {
-              "typeName": "ZodNever"
-            },
-            "~standard": {
-              "version": 1,
-              "vendor": "zod"
-            }
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project identifier for grouping tasks"
           },
-          "typeName": "ZodObject"
+          "mission_id": {
+            "type": "string",
+            "description": "Optional mission identifier"
+          },
+          "parent_task_id": {
+            "type": "string",
+            "description": "Optional parent task ID for hierarchical tasks"
+          },
+          "objective": {
+            "type": "string",
+            "description": "High-level goal of the task"
+          },
+          "instructions": {
+            "type": "string",
+            "description": "Detailed instructions for executing the task"
+          },
+          "source_references": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional source reference URLs or paths"
+          },
+          "constraints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional constraints on execution"
+          },
+          "acceptance_criteria": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional acceptance criteria"
+          },
+          "required_deliverables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional required deliverables"
+          },
+          "execution_mode": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "hermes",
+              "script",
+              "mock"
+            ],
+            "default": "mock",
+            "description": "Execution backend: claude (Claude Code CLI), hermes, script, or mock"
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600,
+            "default": 300,
+            "description": "Task timeout in seconds"
+          },
+          "retry_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5,
+            "default": 0,
+            "description": "Max retries (0-5)"
+          },
+          "budget_usd": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Optional budget cap in USD"
+          },
+          "risk_classification": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ],
+            "default": "low",
+            "description": "Risk level classification"
+          },
+          "protocol_version": {
+            "type": "string",
+            "default": "1.0",
+            "description": "Protocol version"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Optional idempotency key to prevent duplicate task creation"
+          }
         },
-        "~standard": {
-          "version": 1,
-          "vendor": "zod"
+        "required": [
+          "project_id",
+          "objective",
+          "instructions"
+        ]
+      }
+    },
+    {
+      "name": "claude_status",
+      "description": "Get the current status of a task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID returned by claude_task"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID for validation"
+          }
         },
-        "_cached": null
+        "required": [
+          "task_id",
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "claude_result",
+      "description": "Retrieve the result of a completed task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID returned by claude_task"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID for validation"
+          }
+        },
+        "required": [
+          "task_id",
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "claude_cancel",
+      "description": "Cancel a running or queued task. Has no effect on already-completed or failed tasks.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID to cancel"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID for validation"
+          }
+        },
+        "required": [
+          "task_id",
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "claude_logs",
+      "description": "Retrieve execution logs for a task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID returned by claude_task"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID for validation"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100,
+            "description": "Maximum log entries to return"
+          }
+        },
+        "required": [
+          "task_id",
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "claude_files",
+      "description": "Read or list artifact files produced by a completed task.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID whose artifacts to access"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID for validation"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "read",
+              "list"
+            ],
+            "default": "list",
+            "description": "list = enumerate artifacts; read = return file content"
+          },
+          "path": {
+            "type": "string",
+            "description": "Artifact path (required for read mode)"
+          }
+        },
+        "required": [
+          "project_id"
+        ]
+      }
+    },
+    {
+      "name": "claude_health",
+      "description": "Check if Claude Code and Hermes binaries are available on the server.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "claude_progress",
+      "description": "Stream progress events for a task and its children (delegation tree).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Task ID returned by claude_task"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project ID for validation"
+          },
+          "since_seq": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Return events with seq > this value (pagination)"
+          }
+        },
+        "required": [
+          "task_id",
+          "project_id"
+        ]
       }
     }
   ]

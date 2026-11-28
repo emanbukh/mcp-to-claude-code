@@ -1,6 +1,23 @@
 # P2-C — Controlled Live Test Plan
 
-## Status: PREPARED — Awaiting Owner Approval
+## Status: DELEGATION CHAIN VERIFIED WITH SYNTHETIC EXECUTABLES — Live execution awaiting owner approval
+
+## Production Acceptance (2026-11-28)
+Delegation chain verified end-to-end using `tests/integration/production-process.test.ts`:
+- `src/index.js` started as actual OS child process
+- Synthetic Claude (`scripts/mock-claude-delegating.sh`) calls real `/internal/delegate` endpoint with `dtkn_*` token
+- Synthetic Hermes (`scripts/mock-hermes-extraction.sh`) returns wrong data first (rejected), correct data second
+- Final result `word_count=42` confirmed
+- No shared secret bypass: delegation token is the only accepted credential for `/internal/delegate`
+- 185/185 tests pass. Build clean. $0 cost.
+
+### Updated Live Test Prerequisites
+- [ ] Owner approves Hermes profile creation (`iucos-executor`)
+- [ ] Owner approves budget ($0.50 max)
+- [ ] `LIVE_EXECUTION_ENABLED=true` set (required — claude/hermes modes blocked by default)
+- [ ] `MCP_AUTH_TOKEN=<secret>` set (required — startup fails without token when live execution enabled)
+- [ ] iucos-executor Hermes profile registered at `~/.hermes/profiles/iucos-executor.yaml`
+- [ ] Test workspace created at `runtime/test-workspace/` with 3 small .txt files
 
 ## Objective
 Demonstrate: MCP → Claude Code → Hermes → DeepSeek V4 Flash → Validation → Structured Result

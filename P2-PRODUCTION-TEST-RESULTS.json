@@ -1,0 +1,367 @@
+{
+  "phase": "P2-C Production Acceptance",
+  "generated_at": "2026-11-28T00:00:00Z",
+  "summary": {
+    "total": 185,
+    "passed": 185,
+    "failed": 0,
+    "skipped": 0,
+    "test_files": 20,
+    "cost_usd": 0,
+    "duration_note": "Full suite runs in ~21s; no live API calls"
+  },
+  "production_e2e_key_tests": [
+    "Production Process-Level E2E > demonstrates full production delegation chain with correction",
+    "Production Process-Level E2E > rejects unauthorized project through production server",
+    "Production Process-Level E2E > blocks direct hermes execution through production server",
+    "Production E2E: delegation through MCP > rejection + correction: first child wrong, second child corrected",
+    "Production E2E: delegation through MCP > claude_progress shows delegation_requested and delegation_completed events",
+    "Production E2E: delegation through MCP > cancellation propagates to children",
+    "Production E2E: delegation through MCP > live execution disabled rejects claude mode via MCP",
+    "Production HTTP Integration > full delegation chain through production HTTP path",
+    "Production HTTP Integration > rejects unauthorized project through HTTP",
+    "Production HTTP Integration > rejects direct hermes through HTTP"
+  ],
+  "suites": [
+    {
+      "file": "tests/unit/auth.test.ts",
+      "suite": "ProjectAuth",
+      "count": 15,
+      "findings": ["P2-F01"],
+      "tests": [
+        "rejects unregistered project",
+        "allows registered project",
+        "validates task-project match",
+        "lists active projects",
+        "rejects duplicate registration",
+        "getProject returns undefined for missing project",
+        "getProject returns registered project",
+        "token validation > valid token passes",
+        "token validation > invalid token fails",
+        "token validation > missing token fails when required",
+        "token validation > no config = allow all (local dev mode)",
+        "token validation > null config = allow all",
+        "live execution check > mock mode always allowed",
+        "live execution check > claude mode blocked when disabled",
+        "live execution check > hermes mode blocked when disabled"
+      ]
+    },
+    {
+      "file": "tests/unit/claude-adapter.test.ts",
+      "suite": "ClaudeAdapter",
+      "count": 9,
+      "findings": ["R2-F01", "R2-F05"],
+      "tests": [
+        "parses mock claude output into RunnerResult",
+        "handles non-zero exit code as failure",
+        "handles invalid JSON output as failure",
+        "handles empty stdout as failure",
+        "rejects output missing 'type' field",
+        "does not default missing usage to 0",
+        "includes --add-dir for workspace isolation when runtimeDir configured",
+        "buildArgs constructs full contract prompt with all fields",
+        "buildArgs omits optional sections when not set"
+      ]
+    },
+    {
+      "file": "tests/unit/hermes-adapter.test.ts",
+      "suite": "HermesAdapter",
+      "count": 8,
+      "findings": ["P2-F03", "P2-F04", "P2-R4-P2"],
+      "tests": [
+        "parses mock hermes stream-json output",
+        "handles non-zero exit code",
+        "handles partial output (no end event) as failure",
+        "handles empty stdout as failure",
+        "handles error event as failure",
+        "includes --in flag for workspace isolation when configured",
+        "HermesAdapter workspace enforcement > buildArgs includes --in with workspace directory",
+        "HermesAdapter workspace enforcement > buildArgs without workspace does not include --in"
+      ]
+    },
+    {
+      "file": "tests/unit/delegation.test.ts",
+      "suite": "DelegationManager",
+      "count": 14,
+      "findings": ["P2-F02", "R2-F07", "P2-R4-P4"],
+      "tests": [
+        "creates child task with correct parent_task_id",
+        "enforces max delegation depth",
+        "rejects project mismatch",
+        "rejects when parent task not found",
+        "getChildTasks returns children",
+        "executeChild completes the child task",
+        "rejects delegation when parent is not RUNNING",
+        "enforces max children per parent limit",
+        "createDelegationToken returns a valid token for a RUNNING parent",
+        "createDelegationToken rejects non-RUNNING parent",
+        "validateDelegationToken rejects expired token",
+        "revokeDelegationToken invalidates the token",
+        "validateDelegationToken rejects token when parent is no longer RUNNING",
+        "HermesAdapter workspace enforcement > buildArgs includes --in with workspace directory"
+      ]
+    },
+    {
+      "file": "tests/unit/task-runner.test.ts",
+      "suite": "TaskRunner",
+      "count": 22,
+      "findings": ["R2-005", "P2-R4-P1", "P2-R4-P5"],
+      "tests": [
+        "drains queue: 5 tasks with maxConcurrent=1 all complete",
+        "dispatches queued tasks in FIFO order",
+        "does not execute runner on duplicate task submission",
+        "explicit cancellation results in CANCELLED status",
+        "timeout results in INTERRUPTED status",
+        "non-cooperative runner is hard-timed-out and interrupted",
+        "records state transitions for every status change",
+        "produces log entries for every execution phase",
+        "records progress events for full task lifecycle",
+        "records execution_failed progress event on failure",
+        "rejects runner result missing success/summary (invalid shape)",
+        "rejects runner result with wrong types (success='yes', summary=123)",
+        "rejects runner result with invalid nested usage (cost_usd='free')",
+        "valid runner result still reaches EXECUTION_COMPLETED",
+        "atomic claim prevents double execution of same task",
+        "execute on CANCELLED task is skipped",
+        "execute on EXECUTION_COMPLETED task is skipped",
+        "reconcileOnStartup marks RUNNING tasks as INTERRUPTED",
+        "reconcileOnStartup re-dispatches QUEUED tasks",
+        "reconcileOnStartup cancels orphaned children whose parent is INTERRUPTED",
+        "reconcileOnStartup logs skip for paid tasks when live execution is disabled",
+        "parent and child can run concurrently with maxParents=1 maxChildren=1"
+      ]
+    },
+    {
+      "file": "tests/unit/task-store.test.ts",
+      "suite": "TaskStore",
+      "count": 11,
+      "findings": [],
+      "tests": [
+        "creates a task and retrieves it",
+        "updates task status",
+        "prevents duplicate with same idempotency_key and same objective",
+        "detects payload conflict on idempotency key reuse with different objective",
+        "project-scoped idempotency: same key different projects = different tasks",
+        "lists tasks by project",
+        "cancels a running task",
+        "appends and retrieves log entries",
+        "records and retrieves progress events",
+        "retrieves progress events including children",
+        "persists data across database open/close"
+      ]
+    },
+    {
+      "file": "tests/unit/security.test.ts",
+      "suite": "validatePath + redactSecrets",
+      "count": 9,
+      "findings": ["F-001"],
+      "tests": [
+        "allows paths within allowed directory",
+        "rejects path traversal (../../etc/passwd)",
+        "rejects paths outside allowed directories",
+        "rejects URL-encoded traversal (%2e%2e)",
+        "rejects symlink pointing outside allowed directory",
+        "rejects path under a symlinked parent that escapes",
+        "redacts API keys (sk-abc123... and ghp_xyz789...)",
+        "redacts bearer tokens",
+        "preserves non-secret text"
+      ]
+    },
+    {
+      "file": "tests/unit/artifacts.test.ts",
+      "suite": "Artifact access boundaries (F-004)",
+      "count": 4,
+      "findings": ["F-004"],
+      "tests": [
+        "registers an artifact and retrieves it",
+        "cross-project isolation: project A cannot see project B artifacts",
+        "getArtifactByPath returns undefined for unregistered paths",
+        "blocked file extensions are identified correctly"
+      ]
+    },
+    {
+      "file": "tests/unit/claude-files.test.ts",
+      "suite": "claude_files authorization (R2-001)",
+      "count": 8,
+      "findings": ["R2-001"],
+      "tests": [
+        "rejects missing project_id with error",
+        "rejects missing task_id on read mode with error",
+        "rejects unregistered artifact with error",
+        "rejects wrong project_id with error",
+        "rejects wrong task_id with error",
+        "rejects symlink escape via artifact path",
+        "rejects artifact modified after registration (sha256 mismatch)",
+        "valid authorized artifact retrieval returns content"
+      ]
+    },
+    {
+      "file": "tests/unit/http-hardening.test.ts",
+      "suite": "HTTP transport hardening (F-007)",
+      "count": 11,
+      "findings": ["F-007"],
+      "tests": [
+        "rejects request body > 1MB",
+        "rejects DELETE method",
+        "rejects PUT method",
+        "rejects PATCH method",
+        "sets X-Content-Type-Options header",
+        "sets X-Frame-Options header",
+        "sets Content-Security-Policy header",
+        "sets Strict-Transport-Security header",
+        "sets X-XSS-Protection header",
+        "rate limit: 11th request in window is rejected",
+        "rate limit: requests from different IPs are counted separately"
+      ]
+    },
+    {
+      "file": "tests/unit/schemas.test.ts",
+      "suite": "Schemas",
+      "count": 11,
+      "findings": ["F-002", "F-003"],
+      "tests": [
+        "validates a minimal valid task request",
+        "validates a full task request",
+        "rejects missing project_id",
+        "rejects missing objective",
+        "rejects invalid execution_mode",
+        "rejects negative timeout",
+        "rejects negative budget_usd",
+        "validates a successful runner result",
+        "validates a failed runner result",
+        "rejects runner result missing required fields",
+        "rejects runner result with wrong field types"
+      ]
+    },
+    {
+      "file": "tests/unit/subprocess-runner.test.ts",
+      "suite": "SubprocessRunner",
+      "count": 10,
+      "findings": ["P2-F07"],
+      "tests": [
+        "resolves when subprocess exits 0 with valid JSON",
+        "rejects when subprocess exits non-zero",
+        "rejects on spawn error (ENOENT)",
+        "rejects when stdout is not valid JSON",
+        "rejects when stdout is empty",
+        "rejects when stdout JSON is missing type field",
+        "rejects when stdout JSON has wrong type value",
+        "signals SIGTERM then SIGKILL on timeout",
+        "confirms termination after SIGKILL",
+        "records progress events during subprocess lifecycle"
+      ]
+    },
+    {
+      "file": "tests/unit/claude-health.test.ts",
+      "suite": "checkClaudeAvailable / checkHermesAvailable",
+      "count": 4,
+      "findings": [],
+      "tests": [
+        "checkClaudeAvailable returns true when binary exists and exit 0",
+        "checkClaudeAvailable returns false when binary not found",
+        "checkHermesAvailable returns true when binary exists and exit 0",
+        "checkHermesAvailable returns false when binary not found"
+      ]
+    },
+    {
+      "file": "tests/unit/fingerprint.test.ts",
+      "suite": "Request Fingerprint Idempotency",
+      "count": 6,
+      "findings": ["R2-003"],
+      "tests": [
+        "same project+objective+instructions => same fingerprint",
+        "different project => different fingerprint",
+        "different objective => different fingerprint",
+        "different instructions => different fingerprint",
+        "idempotency_key overrides fingerprint when provided",
+        "fingerprint is stable (SHA-256 hex, 64 chars)"
+      ]
+    },
+    {
+      "file": "tests/integration/server.test.ts",
+      "suite": "Integration: MCP Server",
+      "count": 14,
+      "findings": ["F-005", "F-006", "F-008"],
+      "tests": [
+        "responds to initialize",
+        "lists tools including claude_task",
+        "claude_task creates and returns task",
+        "claude_status returns task status",
+        "claude_result returns task result",
+        "claude_cancel cancels a task",
+        "claude_logs returns task logs",
+        "claude_files rejects unregistered artifact",
+        "claude_progress returns progress events",
+        "rejects unsupported protocol version",
+        "rejects request missing project_id",
+        "rejects oversized body",
+        "rejects missing auth when configured",
+        "health endpoint returns ok"
+      ]
+    },
+    {
+      "file": "tests/integration/collaboration.test.ts",
+      "suite": "End-to-end simulated collaboration",
+      "count": 7,
+      "findings": ["P2-F02", "P2-B"],
+      "tests": [
+        "parent delegates to child Hermes task",
+        "Hermes returns incorrect result -> Claude rejects -> corrects",
+        "parent-child traceability across full lifecycle",
+        "unauthorized project access rejected in collaboration",
+        "cancellation during delegation",
+        "cost summary for task with no children returns zeroed hermes cost",
+        "cost summary aggregates multiple children"
+      ]
+    },
+    {
+      "file": "tests/integration/production-e2e.test.ts",
+      "suite": "Production E2E: delegation through MCP",
+      "count": 9,
+      "findings": ["P2-R4-P6"],
+      "tests": [
+        "full delegation chain through MCP tools",
+        "rejection + correction: first child wrong, second child corrected",
+        "parent-child trace_id equality through full chain",
+        "cancellation propagates to children",
+        "unauthorized project rejected via MCP",
+        "direct hermes mode rejected via MCP",
+        "claude_progress returns full parent+child tree",
+        "claude_progress shows delegation_requested and delegation_completed events",
+        "live execution disabled rejects claude mode via MCP"
+      ]
+    },
+    {
+      "file": "tests/integration/production-http.test.ts",
+      "suite": "Production HTTP Integration",
+      "count": 3,
+      "findings": ["P2-R4-P3"],
+      "tests": [
+        "full delegation chain through production HTTP path",
+        "rejects unauthorized project through HTTP",
+        "rejects direct hermes through HTTP"
+      ]
+    },
+    {
+      "file": "tests/integration/restart.test.ts",
+      "suite": "Process restart reconciliation (R2-006)",
+      "count": 2,
+      "findings": ["R2-006"],
+      "tests": [
+        "reconcileOnStartup marks RUNNING tasks as INTERRUPTED",
+        "reconcileOnStartup re-dispatches QUEUED tasks on restart"
+      ]
+    },
+    {
+      "file": "tests/integration/production-process.test.ts",
+      "suite": "Production Process-Level E2E",
+      "count": 3,
+      "findings": ["P2-C"],
+      "tests": [
+        "demonstrates full production delegation chain with correction",
+        "rejects unauthorized project through production server",
+        "blocks direct hermes execution through production server"
+      ]
+    }
+  ]
+}
