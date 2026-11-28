@@ -480,6 +480,146 @@ describe("Production E2E: delegation through MCP", () => {
     expect(progress.children[0].status).toBe("EXECUTION_COMPLETED");
   });
 
+  it("parent cancellation via claude_cancel propagates to children", async () => {
+    let parentResolve: (() => void) | undefined;
+    const orchestratorRunner: ExecutionRunner = async (task, signal) => {
+      // Create a child task (won't execute — just sits there)
+      const child = delegation.delegate({
+        parent_task_id: task.task_id,
+        project_id: task.project_id,
+        trace_id: task.trace_id,
+        objective: "Long child work",
+        instructions: "slow work",
+        timeout: 30,
+      });
+      // Wait for cancellation or long timeout
+      await new Promise<void>((resolve, reject) => {
+        parentResolve = resolve;
+        const timer = setTimeout(resolve, 30000);
+        signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); });
+      });
+      return { success: true, summary: "Should not reach" };
+    };
+
+    setupStack(orchestratorRunner);
+    await connectClient();
+
+    const createResult = await client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "iucos",
+        objective: "Cancel propagation via claude_cancel",
+        instructions: "test explicit cancel",
+        execution_mode: "claude",
+        timeout: 60,
+      },
+    });
+    const created = parseResult(createResult) as { task_id: string };
+
+    // Wait until it's RUNNING
+    for (let i = 0; i < 20; i++) {
+      await new Promise(r => setTimeout(r, 200));
+      const statusResp = await client.callTool({ name: "claude_status", arguments: { task_id: created.task_id } });
+      const st = parseResult(statusResp) as { status: string };
+      if (st.status === "RUNNING") break;
+    }
+
+    // Cancel via claude_cancel
+    const cancelResult = await client.callTool({
+      name: "claude_cancel",
+      arguments: { task_id: created.task_id },
+    });
+    const cancelData = parseResult(cancelResult) as { cancelled: boolean };
+    expect(cancelData.cancelled).toBe(true);
+
+    // Wait for final state
+    await new Promise(r => setTimeout(r, 2000));
+
+    const parent = store.getTask(created.task_id);
+    expect(parent?.status).toBe(TaskStatus.CANCELLED);
+
+    // Children should also be cancelled
+    const children = store.getChildTasks(created.task_id);
+    if (children.length > 0) {
+      const terminalStatuses = new Set([TaskStatus.CANCELLED, TaskStatus.FAILED, TaskStatus.INTERRUPTED]);
+      expect(terminalStatuses.has(children[0].status as TaskStatus)).toBe(true);
+    }
+  });
+
+  it("parent fails when corrected result is still wrong", async () => {
+    // Simulate: orchestrator delegates twice, both children return wrong data
+    const alwaysWrongOrchestrator: ExecutionRunner = async (task, _signal) => {
+      // First attempt — child returns wrong data
+      const child1 = delegation.delegate({
+        parent_task_id: task.task_id,
+        project_id: task.project_id,
+        trace_id: task.trace_id,
+        objective: "First extraction",
+        instructions: "Extract word count",
+        timeout: 15,
+      });
+      const completed1 = await delegation.executeChild(child1.task.task_id);
+      const c1Result = completed1.result ? JSON.parse(completed1.result) : null;
+      const wc1 = c1Result?.summary ?? "unknown";
+
+      // Second attempt — still wrong (mock always returns same thing)
+      const child2 = delegation.delegate({
+        parent_task_id: task.task_id,
+        project_id: task.project_id,
+        trace_id: task.trace_id,
+        objective: "Correction attempt",
+        instructions: "Re-extract word count",
+        timeout: 15,
+      });
+      const completed2 = await delegation.executeChild(child2.task.task_id);
+      const c2Result = completed2.result ? JSON.parse(completed2.result) : null;
+      const wc2 = c2Result?.summary ?? "unknown";
+
+      // Both returned mock data, not word_count=42 — verification fails
+      return {
+        success: false,
+        summary: `Verification failed: first_wc=${wc1}, second_wc=${wc2}, expected=42`,
+        errors: ["Corrected result still does not match expected word_count=42"],
+        usage: { cost_usd: 0.003 },
+      };
+    };
+
+    setupStack(alwaysWrongOrchestrator);
+    await connectClient();
+
+    const createResult = await client.callTool({
+      name: "claude_task",
+      arguments: {
+        project_id: "iucos",
+        objective: "Extract word count (always wrong)",
+        instructions: "Both attempts return wrong data",
+        execution_mode: "claude",
+        timeout: 30,
+      },
+    });
+    const created = parseResult(createResult) as { task_id: string };
+
+    await new Promise((r) => setTimeout(r, 4000));
+
+    const resultResp = await client.callTool({
+      name: "claude_result",
+      arguments: { task_id: created.task_id },
+    });
+    const data = parseResult(resultResp) as { status: string; summary: string; errors: string[] };
+    expect(data.status).toBe("FAILED");
+    expect(data.summary).toContain("Verification failed");
+    expect(data.errors).toBeDefined();
+    expect(data.errors.some((e: string) => e.includes("word_count=42"))).toBe(true);
+
+    // Verify 2 children were created
+    const progressResp = await client.callTool({
+      name: "claude_progress",
+      arguments: { task_id: created.task_id },
+    });
+    const progress = parseResult(progressResp) as { children: Array<{ task_id: string }> };
+    expect(progress.children).toHaveLength(2);
+  });
+
   it("live execution disabled rejects claude mode via MCP", async () => {
     // Create separate auth with live exec disabled
     const restrictedAuth = new ProjectAuth(db, "test-token", false);

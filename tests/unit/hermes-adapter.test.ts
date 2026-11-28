@@ -124,6 +124,30 @@ describe("HermesAdapter", () => {
     expect(result.summary).toContain("Something went wrong");
   });
 
+  it("skips malformed event (valid JSON but missing type field) without crash", async () => {
+    // Three lines: one valid start, one malformed (no type), one valid end
+    const script = `echo '{"type":"start","session_id":"h-1"}'
+echo '{"content":"no type field here","value":123}'
+echo '{"type":"text","content":"actual result"}'
+echo '{"type":"end","usage":{"input_tokens":10,"output_tokens":5},"cost":0.0001,"duration_ms":100}'`;
+    const adapter = new HermesAdapter({
+      hermesPath: "/bin/bash",
+      hermesArgs: ["-c", script],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(true);
+    expect(result.summary).toContain("actual result");
+    // The malformed event should have been silently skipped
+    expect(result.result).toBeDefined();
+    const r = result.result as { total_events: number };
+    // 3 valid events: start, text, end (the malformed one is skipped)
+    expect(r.total_events).toBe(3);
+  });
+
   it("includes --in flag for workspace isolation when configured", () => {
     const adapter = new HermesAdapter({
       hermesPath: "/usr/bin/hermes",

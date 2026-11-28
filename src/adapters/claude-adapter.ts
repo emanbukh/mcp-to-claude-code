@@ -53,6 +53,17 @@ export class ClaudeAdapter {
       signal,
     });
 
+    // Check for uncertain termination: SIGKILL sent but process death not confirmed
+    if (result.killed && !result.terminationConfirmed) {
+      return {
+        success: false,
+        summary: "Execution terminated but process death could not be confirmed",
+        errors: ["Uncertain subprocess termination"],
+        warnings: ["Subprocess termination could not be confirmed after SIGKILL"],
+        usage: { duration_ms: result.durationMs },
+      };
+    }
+
     if (result.timedOut) return { success: false, summary: `Claude Code timed out after ${task.timeout}s`, errors: ["Execution timeout"], usage: { duration_ms: result.durationMs } };
     if (result.cancelled) return { success: false, summary: "Claude Code execution cancelled", usage: { duration_ms: result.durationMs } };
     if (result.exitCode !== 0) return { success: false, summary: `Claude Code exited with code ${result.exitCode}`, errors: [redactSecrets(result.stderr || "Non-zero exit code")], usage: { duration_ms: result.durationMs } };
@@ -69,7 +80,15 @@ export class ClaudeAdapter {
       return { success: false, summary: "Claude Code output missing required 'type' field", errors: ["Missing 'type' field in output"], usage: { duration_ms: result.durationMs } };
     }
 
+    if (parsed.type !== "result") {
+      return { success: false, summary: `Invalid Claude response type: ${parsed.type} (expected 'result')`, errors: [`Expected type='result', got '${parsed.type}'`], usage: { duration_ms: result.durationMs } };
+    }
+
     if (parsed.is_error) return { success: false, summary: redactSecrets(parsed.result ?? "Claude Code error"), errors: parsed.errors?.map(redactSecrets) ?? ["Unknown error"], usage: this.extractUsage(parsed, result.durationMs) };
+
+    if (parsed.subtype && parsed.subtype !== "success") {
+      return { success: false, summary: `Unexpected Claude response subtype: ${parsed.subtype}`, errors: [`subtype=${parsed.subtype}`], warnings: [`Non-success subtype: ${parsed.subtype}`], usage: this.extractUsage(parsed, result.durationMs) };
+    }
 
     return {
       success: true,

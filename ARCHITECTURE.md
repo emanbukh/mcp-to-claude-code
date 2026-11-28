@@ -291,7 +291,7 @@ Claude Code Subprocess (during execution)
             ← { cancelled: true }
 ```
 
-All internal endpoints require bearer token authentication (same `MCP_AUTH_TOKEN`).
+All internal endpoints require a task-scoped delegation token (`X-Delegation-Token`) — shared bearer tokens are not accepted on internal endpoints (removed in R5).
 
 ### Progress Observation (P2-R3 / R2-F06)
 

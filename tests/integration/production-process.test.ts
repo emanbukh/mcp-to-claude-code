@@ -134,14 +134,35 @@ describe("Production Process-Level E2E", () => {
     expect(task.task_id).toBeTruthy();
     expect(task.was_created).toBe(true);
 
-    // Poll for completion (up to 45s)
+    // Poll for completion (up to 45s), verify progress is accessible while RUNNING
     let finalStatus = "";
-    for (let i = 0; i < 90; i++) {
-      await new Promise(r => setTimeout(r, 500));
+    let progressSeenWhileRunning = false;
+    for (let i = 0; i < 180; i++) {
+      await new Promise(r => setTimeout(r, 250));
       const statusResult = await client.callTool({ name: "claude_status", arguments: { task_id: task.task_id } });
       const status = parseResult(statusResult) as { status: string };
       finalStatus = status.status;
+
+      // Correction 7: verify claude_progress returns data while RUNNING
+      if (finalStatus === "RUNNING" && !progressSeenWhileRunning) {
+        const midProgress = await client.callTool({ name: "claude_progress", arguments: { task_id: task.task_id } });
+        const mp = parseResult(midProgress) as { status: string; progress_events: Array<{ event_type: string }> };
+        if (mp.progress_events && mp.progress_events.length > 0) {
+          progressSeenWhileRunning = true;
+        }
+      }
+
       if (["EXECUTION_COMPLETED", "FAILED", "INTERRUPTED", "CANCELLED"].includes(finalStatus)) break;
+    }
+
+    // Note: in process-level tests, the task may complete between polls,
+    // so we verify progress after completion if we missed the RUNNING window
+    if (!progressSeenWhileRunning) {
+      const postProgress = await client.callTool({ name: "claude_progress", arguments: { task_id: task.task_id } });
+      const pp = parseResult(postProgress) as { progress_events: Array<{ event_type: string }> };
+      // The execution_claimed event proves the task was running and progress was recorded
+      const hasRunningEvidence = pp.progress_events.some(e => e.event_type === "execution_claimed");
+      expect(hasRunningEvidence).toBe(true);
     }
 
     expect(finalStatus).toBe("EXECUTION_COMPLETED");
@@ -166,11 +187,24 @@ describe("Production Process-Level E2E", () => {
 
     // Verify parent-child traceability
     expect(progress.trace_id).toBeTruthy();
-    expect(progress.children.length).toBeGreaterThan(0);
+    // Correction scenario: first child returns word_count=99, second returns word_count=42
+    expect(progress.children.length).toBe(2);
     for (const child of progress.children) {
       expect(child.trace_id).toBe(progress.trace_id);
       expect(child.execution_mode).toBe("hermes");
     }
+
+    // Verify first child result contains word_count: 99 and second contains word_count: 42
+    const child1Status = await client.callTool({ name: "claude_result", arguments: { task_id: progress.children[0].task_id } });
+    const child1 = parseResult(child1Status) as { result: string; summary: string };
+    expect(child1.summary).toContain("99");
+
+    const child2Status = await client.callTool({ name: "claude_result", arguments: { task_id: progress.children[1].task_id } });
+    const child2 = parseResult(child2Status) as { result: string; summary: string };
+    expect(child2.summary).toContain("42");
+
+    // Verify final parent result contains word_count=42
+    expect(result.summary).toContain("word_count=42");
 
     // Verify progress events captured delegation
     const eventTypes = progress.progress_events.map(e => e.event_type);

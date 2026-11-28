@@ -51,6 +51,17 @@ export class HermesAdapter {
       timeout: task.timeout * 1000, killGrace: 3000, signal,
     });
 
+    // Check for uncertain termination: SIGKILL sent but process death not confirmed
+    if (result.killed && !result.terminationConfirmed) {
+      return {
+        success: false,
+        summary: "Hermes execution terminated but process death could not be confirmed",
+        errors: ["Uncertain subprocess termination"],
+        warnings: ["Subprocess termination could not be confirmed after SIGKILL"],
+        usage: { duration_ms: result.durationMs },
+      };
+    }
+
     if (result.timedOut) return { success: false, summary: `Hermes timed out after ${task.timeout}s`, errors: ["Timeout"], usage: { duration_ms: result.durationMs } };
     if (result.cancelled) return { success: false, summary: "Hermes cancelled", usage: { duration_ms: result.durationMs } };
     if (result.exitCode !== 0) return { success: false, summary: `Hermes exited with code ${result.exitCode}`, errors: [redactSecrets(result.stderr || "Non-zero exit")], usage: { duration_ms: result.durationMs } };
@@ -120,6 +131,8 @@ export class HermesAdapter {
     const args: string[] = [];
 
     // Profile selection MUST come before the subcommand
+    // Verified via non-paid diagnostic: hermes -p ipgs status (2026-11-28)
+    // Profile flag must precede the subcommand
     if (this.config.requiredProfile) {
       args.push("-p", this.config.requiredProfile);
     }

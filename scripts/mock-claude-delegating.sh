@@ -54,13 +54,26 @@ for i in $(seq 1 30); do
   sleep 0.3
 done
 
-# Step 3: Retrieve result
-CHILD_RESULT=$(echo "$CHILD_STATUS" | python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps(d.get('result','')))" 2>/dev/null)
+# Step 3: Retrieve result — word_count is in the summary field (last Hermes text event)
+CHILD_RESULT=$(echo "$CHILD_STATUS" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',''))" 2>/dev/null)
 
-# Step 4: Check if word_count is correct (expected: 42)
-WORD_COUNT=$(echo "$CHILD_RESULT" | python3 -c "import sys,json; r=json.loads(json.loads(sys.stdin.read())); print(r.get('word_count',0))" 2>/dev/null)
+# Step 4: Parse the actual word_count from child summary and validate
+FIRST_WC=$(echo "$CHILD_RESULT" | python3 -c "
+import sys, json
+try:
+    raw = sys.stdin.read().strip()
+    data = json.loads(raw)
+    if isinstance(data, str):
+        data = json.loads(data)
+    print(data.get('word_count', 'MISSING'))
+except: print('PARSE_ERROR')
+" 2>/dev/null)
 
-if [ "$WORD_COUNT" != "42" ]; then
+CORRECTED="false"
+FINAL_WC="$FIRST_WC"
+
+if [ "$FIRST_WC" != "42" ]; then
+  CORRECTED="true"
   # Request correction
   CORRECT_RESPONSE=$(curl -s -X POST "http://127.0.0.1:$PORT/internal/delegate" \
     -H "Content-Type: application/json" \
@@ -77,10 +90,29 @@ if [ "$WORD_COUNT" != "42" ]; then
       if [ "$S2" = "EXECUTION_COMPLETED" ] || [ "$S2" = "FAILED" ]; then break; fi
       sleep 0.3
     done
-    CHILD_RESULT=$(echo "$CHILD2_STATUS" | python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps(d.get('result','')))" 2>/dev/null)
+    CHILD_RESULT=$(echo "$CHILD2_STATUS" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('summary',''))" 2>/dev/null)
+
+    # Parse corrected word_count
+    FINAL_WC=$(echo "$CHILD_RESULT" | python3 -c "
+import sys, json
+try:
+    raw = sys.stdin.read().strip()
+    data = json.loads(raw)
+    if isinstance(data, str):
+        data = json.loads(data)
+    print(data.get('word_count', 'MISSING'))
+except: print('PARSE_ERROR')
+" 2>/dev/null)
   fi
 fi
 
+# Determine if verification passed
+if [ "$FINAL_WC" = "42" ]; then
+  VERIFIED="true"
+else
+  VERIFIED="false"
+fi
+
 cat << EOF
-{"type":"result","subtype":"success","is_error":false,"result":"Verified extraction: word_count=42, children=[$CHILD_ID${CHILD2_ID:+,$CHILD2_ID}]","total_cost_usd":0.002,"usage":{"input_tokens":150,"output_tokens":75},"duration_ms":1500,"session_id":"mock-claude-delegating"}
+{"type":"result","subtype":"success","is_error":false,"result":"Verified: first_attempt_wc=$FIRST_WC(expected=42,got=$FINAL_WC), correction_applied=$CORRECTED, final_wc=$FINAL_WC, verified=$VERIFIED, word_count=$FINAL_WC, children=[$CHILD_ID${CHILD2_ID:+,$CHILD2_ID}]","total_cost_usd":0.002,"usage":{"input_tokens":150,"output_tokens":75},"duration_ms":1500,"session_id":"mock-claude-delegating"}
 EOF

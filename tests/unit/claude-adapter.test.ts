@@ -123,6 +123,34 @@ describe("ClaudeAdapter", () => {
     expect(result.errors?.some(e => e.includes("type"))).toBe(true);
   });
 
+  it("rejects output with non-'result' type", async () => {
+    const adapter = new ClaudeAdapter({
+      claudePath: "/bin/echo",
+      claudeArgs: ['{"type":"progress","content":"still working"}'],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(false);
+    expect(result.errors?.some(e => e.includes("Expected type='result'"))).toBe(true);
+  });
+
+  it("rejects output with non-'success' subtype", async () => {
+    const adapter = new ClaudeAdapter({
+      claudePath: "/bin/echo",
+      claudeArgs: ['{"type":"result","subtype":"partial","result":"incomplete"}'],
+    });
+    const task = makeTask();
+    const signal = new AbortController().signal;
+
+    const result = await adapter.execute(task, signal);
+
+    expect(result.success).toBe(false);
+    expect(result.summary).toContain("Unexpected Claude response subtype");
+  });
+
   it("does not default missing usage to 0", async () => {
     const adapter = new ClaudeAdapter({
       claudePath: "/bin/bash",

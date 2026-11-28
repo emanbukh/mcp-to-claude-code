@@ -155,10 +155,10 @@ Claude Code subprocesses delegate work to Hermes via internal REST endpoints on 
 - `POST /internal/delegate`: Creates a child Hermes task linked to the parent Claude task
 - `GET /internal/task/:taskId`: Retrieves child task status and result
 - `POST /internal/task/:taskId/cancel`: Cancels a running child task
-- All internal endpoints require bearer token authentication when `MCP_AUTH_TOKEN` is set
+- All internal endpoints require a task-scoped delegation token (`X-Delegation-Token`) — shared bearer tokens are not accepted on internal endpoints (removed in R5)
 - Parent task RUNNING status verified before delegation
-- Project authorization checked on every internal request
-- Consequence: only an authenticated Claude Code subprocess can invoke delegation
+- Project authorization derived from delegation token (not caller-supplied)
+- Consequence: only an authenticated Claude Code subprocess with a valid delegation token can invoke delegation
 
 ### Delegation Hardening (R2-F07)
 
@@ -231,7 +231,7 @@ The `claude_progress` MCP tool exposes the full task tree including delegation l
 - Credential revocation capability
 - Connection health monitoring
 
-## Security Testing Evidence (P2-R3 — 166 tests)
+## Security Testing Evidence (P2-R4 — 189+ tests)
 
 | Test | File | Result |
 |------|------|--------|
