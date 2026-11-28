@@ -22,6 +22,7 @@ export interface CreateTaskInput {
   risk_classification?: string;
   protocol_version?: string;
   delegation_depth?: number;
+  node_id?: string;
 }
 
 export interface TaskRow {
@@ -65,6 +66,7 @@ export interface TaskRow {
   protocol_version: string;
   request_fingerprint: string | null;
   delegation_depth: number;
+  node_id: string | null;
 }
 
 export interface LogEntry {
@@ -195,6 +197,7 @@ export class TaskStore {
       risk_classification: input.risk_classification ?? "low",
       protocol_version: input.protocol_version ?? "1.0",
       delegation_depth: input.delegation_depth ?? 0,
+      node_id: input.node_id ?? null,
       request_fingerprint: this.computeFingerprint(input),
       status: TaskStatus.CREATED,
       created_at: now,
@@ -207,13 +210,13 @@ export class TaskStore {
           task_id, trace_id, idempotency_key, project_id, mission_id, parent_task_id,
           objective, instructions, source_references, constraints, acceptance_criteria,
           required_deliverables, execution_mode, timeout, retry_limit, retry_count,
-          budget_usd, risk_classification, protocol_version, delegation_depth, request_fingerprint,
+          budget_usd, risk_classification, protocol_version, delegation_depth, node_id, request_fingerprint,
           status, created_at, updated_at
         ) VALUES (
           @task_id, @trace_id, @idempotency_key, @project_id, @mission_id, @parent_task_id,
           @objective, @instructions, @source_references, @constraints, @acceptance_criteria,
           @required_deliverables, @execution_mode, @timeout, @retry_limit, @retry_count,
-          @budget_usd, @risk_classification, @protocol_version, @delegation_depth, @request_fingerprint,
+          @budget_usd, @risk_classification, @protocol_version, @delegation_depth, @node_id, @request_fingerprint,
           @status, @created_at, @updated_at
         )`
       )

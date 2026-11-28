@@ -19,7 +19,7 @@ describe("Integration: MCP Server", () => {
     await ctx.cleanup();
   });
 
-  it("tool discovery returns exactly 8 tools sorted alphabetically", async () => {
+  it("tool discovery returns exactly 10 tools sorted alphabetically", async () => {
     const { tools } = await ctx.client.listTools();
     const names = tools.map((t) => t.name).sort();
     expect(names).toEqual([
@@ -31,8 +31,10 @@ describe("Integration: MCP Server", () => {
       "claude_result",
       "claude_status",
       "claude_task",
+      "node_list",
+      "node_status",
     ]);
-    expect(tools).toHaveLength(8);
+    expect(tools).toHaveLength(10);
   });
 
   it("health check returns version and claude_available", async () => {

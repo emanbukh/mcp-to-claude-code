@@ -8,6 +8,7 @@ import { TaskRunner } from "../../src/task-runner.js";
 import { mockRunner } from "../../src/mock-runner.js";
 import { registerAllTools } from "../../src/register-tools.js";
 import { ProjectAuth } from "../../src/auth.js";
+import { NodeRegistry } from "../../src/node-registry.js";
 import type { Config } from "../../src/config.js";
 import fs from "fs";
 import path from "path";
@@ -63,9 +64,12 @@ export async function createTestContext(configOverrides?: Partial<Config>): Prom
     }
   }
 
+  // Node registry
+  const registry = new NodeRegistry(db);
+
   // MCP server
   const mcpServer = new McpServer({ name: "mcp-test", version: "0.1.0" });
-  registerAllTools(mcpServer, config, store, runner, auth);
+  registerAllTools(mcpServer, config, store, runner, auth, registry);
 
   // In-memory transport
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

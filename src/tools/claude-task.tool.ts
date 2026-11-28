@@ -46,6 +46,7 @@ export function registerTaskTool(
         .max(128)
         .optional()
         .describe("Optional idempotency key to prevent duplicate task creation"),
+      node_id: z.string().optional().describe("Optional target node for execution"),
     },
     async (params) => {
       try {
@@ -108,6 +109,7 @@ export function registerTaskTool(
           risk_classification: params.risk_classification,
           protocol_version: params.protocol_version,
           idempotency_key: params.idempotency_key,
+          node_id: params.node_id,
         });
 
         // Only execute if this is a newly created task

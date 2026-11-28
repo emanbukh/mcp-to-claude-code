@@ -103,6 +103,30 @@ export function initDatabase(db: Database.Database): void {
 
     CREATE INDEX IF NOT EXISTS idx_progress_task ON progress_events(task_id);
     CREATE INDEX IF NOT EXISTS idx_progress_parent ON progress_events(parent_task_id);
+
+    CREATE TABLE IF NOT EXISTS nodes (
+      node_id TEXT PRIMARY KEY,
+      machine_name TEXT NOT NULL,
+      os TEXT,
+      arch TEXT,
+      claude_available INTEGER DEFAULT 0,
+      claude_version TEXT,
+      hermes_available INTEGER DEFAULT 0,
+      workspace_path TEXT,
+      status TEXT NOT NULL DEFAULT 'OFFLINE',
+      last_heartbeat TEXT,
+      active_task_ids TEXT,
+      registered_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS development_ownership (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      acquired_at TEXT NOT NULL,
+      released_at TEXT
+    );
   `);
 
   // Add risk_classification column if missing (migration-safe)
@@ -118,5 +142,8 @@ export function initDatabase(db: Database.Database): void {
   }
   if (!cols.some((c) => c.name === "delegation_depth")) {
     db.exec("ALTER TABLE tasks ADD COLUMN delegation_depth INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!cols.some((c) => c.name === "node_id")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN node_id TEXT");
   }
 }

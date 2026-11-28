@@ -20,6 +20,7 @@ import type { Config } from "./config.js";
 import { ClaudeAdapter } from "./adapters/claude-adapter.js";
 import { HermesAdapter } from "./adapters/hermes-adapter.js";
 import { HermesApiAdapter } from "./adapters/hermes-api-adapter.js";
+import { NodeRegistry } from "./node-registry.js";
 
 function checkPortAvailable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -45,9 +46,10 @@ function createMcpServer(
   store: TaskStore,
   taskRunner: TaskRunner,
   auth: ProjectAuth,
+  registry: NodeRegistry,
 ): McpServer {
   const mcpServer = new McpServer({ name: "mcp-to-claude-code", version: "0.1.0" });
-  registerAllTools(mcpServer, config, store, taskRunner, auth);
+  registerAllTools(mcpServer, config, store, taskRunner, auth, registry);
   return mcpServer;
 }
 
@@ -77,9 +79,10 @@ async function main(): Promise<void> {
   const db = new Database(dbPath);
   initDatabase(db);
 
-  // Create TaskStore, auth, and runners
+  // Create TaskStore, auth, registry, and runners
   const store = new TaskStore(db);
   const auth = new ProjectAuth(db, config.authToken, config.liveExecutionEnabled);
+  const registry = new NodeRegistry(db);
   if (!auth.getProject("iucos")) {
     auth.registerProject({ project_id: "iucos", name: "IUCos", owner: "local" });
   }
@@ -245,7 +248,7 @@ async function main(): Promise<void> {
         }
       };
 
-      const mcpServer = createMcpServer(config, store, taskRunner, auth);
+      const mcpServer = createMcpServer(config, store, taskRunner, auth, registry);
       await mcpServer.connect(transport);
       await transport.handleRequest(req, res, req.body);
 
@@ -358,6 +361,26 @@ async function main(): Promise<void> {
     }
     taskRunner.cancel(task.task_id, req.body?.reason ?? "Cancelled via delegation API");
     res.json({ cancelled: true });
+  });
+
+  // POST /internal/node/register — nodes call this on startup
+  app.post("/internal/node/register", express.json(), async (req, res) => {
+    try {
+      const { node_id, machine_name, os, arch, claude_available, claude_version, hermes_available, workspace_path } = req.body;
+      if (!node_id || !machine_name) return void res.status(400).json({ error: "Missing node_id or machine_name" });
+      const node = registry.register({ node_id, machine_name, os, arch, claude_available, claude_version, hermes_available, workspace_path });
+      res.json({ registered: true, node });
+    } catch (err) {
+      res.status(500).json({ error: String(err) });
+    }
+  });
+
+  // POST /internal/node/heartbeat
+  app.post("/internal/node/heartbeat", express.json(), async (req, res) => {
+    const { node_id } = req.body;
+    if (!node_id) return void res.status(400).json({ error: "Missing node_id" });
+    const ok = registry.heartbeat(node_id);
+    res.json({ ok });
   });
 
   // GET /health handler (non-MCP)
