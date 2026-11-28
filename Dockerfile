@@ -19,4 +19,6 @@ ENV RUNTIME_DIR=/app/runtime
 ENV NODE_ENV=production
 ENV BIND_HOST=0.0.0.0
 
+VOLUME /app/runtime
+
 CMD ["node", "dist/index.js"]

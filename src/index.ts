@@ -19,6 +19,7 @@ import { isAllowedOrigin, isAllowedHost, redactSecrets } from "./security.js";
 import type { Config } from "./config.js";
 import { ClaudeAdapter } from "./adapters/claude-adapter.js";
 import { HermesAdapter } from "./adapters/hermes-adapter.js";
+import { HermesApiAdapter } from "./adapters/hermes-api-adapter.js";
 
 function checkPortAvailable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -98,6 +99,17 @@ async function main(): Promise<void> {
     ["mock", mockRunner],
     ["hermes", hermesAdapter.toRunner()],
   ]);
+
+  // Override hermes runner with HTTP API adapter when HERMES_API_URL is set
+  if (config.hermesApiUrl && config.hermesApiKey) {
+    const hermesApi = new HermesApiAdapter({
+      apiUrl: config.hermesApiUrl,
+      apiKey: config.hermesApiKey,
+      model: "deepseek-v4-flash",
+    });
+    runners.set("hermes", hermesApi.toRunner());
+    console.log(`Hermes API adapter: ${config.hermesApiUrl}`);
+  }
   const artifactDir = path.join(config.runtimeDir, "artifacts");
   const taskRunner = new TaskRunner(store, runners, 1, 1, auth, artifactDir);
   taskRunner.setLiveExecutionEnabled(config.liveExecutionEnabled);

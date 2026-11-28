@@ -11,6 +11,8 @@ export interface Config {
   liveExecutionEnabled: boolean;
   authToken: string | null;
   tunnelAuth: boolean;
+  hermesApiUrl: string | null;
+  hermesApiKey: string | null;
 }
 
 export function loadConfig(): Config {
@@ -40,5 +42,7 @@ export function loadConfig(): Config {
     liveExecutionEnabled: process.env.LIVE_EXECUTION_ENABLED === "true",
     authToken: process.env.MCP_AUTH_TOKEN ?? null,
     tunnelAuth: process.env.TUNNEL_AUTH === "true",
+    hermesApiUrl: process.env.HERMES_API_URL ?? null,
+    hermesApiKey: process.env.HERMES_API_KEY ?? null,
   };
 }
