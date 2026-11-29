@@ -3,10 +3,18 @@ import {
   checkClaudeAvailable,
   checkHermesAvailable,
 } from "../../src/claude-health.js";
+import { execFileSync } from "node:child_process";
+
+// Installed location differs per machine (~/.local/bin on the Mac mini, /opt/homebrew/bin on the MacBook)
+const which = (bin: string): string | undefined => {
+  try { return execFileSync("which", [bin], { encoding: "utf8" }).trim() || undefined; } catch { return undefined; }
+};
+const CLAUDE = which("claude");
+const HERMES = which("hermes");
 
 describe("checkClaudeAvailable", () => {
-  it("detects claude at /Users/eb/.local/bin/claude", async () => {
-    const result = await checkClaudeAvailable("/Users/eb/.local/bin/claude");
+  it.skipIf(!CLAUDE)("detects an installed claude CLI", async () => {
+    const result = await checkClaudeAvailable(CLAUDE!);
     expect(result.available).toBe(true);
     expect(result.version).toMatch(/\d+\.\d+/);
   }, 15000);
@@ -19,8 +27,8 @@ describe("checkClaudeAvailable", () => {
 });
 
 describe("checkHermesAvailable", () => {
-  it("detects hermes at /Users/eb/.local/bin/hermes", async () => {
-    const result = await checkHermesAvailable("/Users/eb/.local/bin/hermes");
+  it.skipIf(!HERMES)("detects an installed hermes CLI", async () => {
+    const result = await checkHermesAvailable(HERMES!);
     expect(result.available).toBe(true);
     expect(result.model).toBeTruthy();
   }, 20000);

@@ -14,6 +14,7 @@ import { TaskRunner } from "./task-runner.js";
 import { mockRunner } from "./mock-runner.js";
 import { registerAllTools } from "./register-tools.js";
 import { ProjectAuth, requireNodeToken } from "./auth.js";
+import { claimTaskForNode, ownsTask } from "./node-dispatch.js";
 import { DelegationManager } from "./delegation.js";
 import { isAllowedOrigin, isAllowedHost, redactSecrets } from "./security.js";
 import type { Config } from "./config.js";
@@ -402,22 +403,16 @@ async function main(): Promise<void> {
     const nodeId = req.query.node_id as string;
     if (!nodeId) return void res.status(400).json({ error: "Missing node_id" });
 
-    // Find a QUEUED or CREATED task assigned to this node (or any node if unassigned)
-    const task = store.db.prepare(`
-      SELECT * FROM tasks
-      WHERE status IN ('CREATED', 'QUEUED', 'VALIDATED')
-        AND execution_mode IN ('claude')
-        AND (node_id = ? OR node_id IS NULL)
-      ORDER BY created_at ASC LIMIT 1
-    `).get(nodeId) as import("./task-store.js").TaskRow | undefined;
-
+    const task = claimTaskForNode(store, nodeId);
     if (!task) return void res.json({ task: null });
 
-    // Claim the task for this node
-    store.db.prepare("UPDATE tasks SET node_id = ? WHERE task_id = ? AND node_id IS NULL").run(nodeId, task.task_id);
-    store.appendLog(task.task_id, "info", `Task claimed by node: ${nodeId}`);
+    // Task-scoped token so the node's Claude can delegate to Hermes via /internal/delegate
+    let delegationToken: string | null = null;
+    try {
+      delegationToken = delegation.createDelegationToken(task.task_id);
+    } catch { /* Parent may not qualify */ }
 
-    res.json({ task: {
+    res.json({ delegation: delegationToken ? { token: delegationToken } : null, task: {
       task_id: task.task_id, trace_id: task.trace_id, project_id: task.project_id,
       objective: task.objective, instructions: task.instructions,
       execution_mode: task.execution_mode, timeout: task.timeout,
@@ -434,6 +429,7 @@ async function main(): Promise<void> {
 
     const task = store.getTask(task_id);
     if (!task) return void res.status(404).json({ error: "Task not found" });
+    if (!ownsTask(store, node_id, task_id)) return void res.status(403).json({ error: "Task is not claimed by this node" });
 
     const { TaskStatus } = await import("./schemas.js");
     const status = success ? TaskStatus.EXECUTION_COMPLETED : TaskStatus.FAILED;

@@ -20,6 +20,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { hostname, platform, arch } from "node:os";
 import { existsSync } from "node:fs";
+import { delegationPrompt } from "./delegation-prompt.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -98,20 +99,20 @@ async function pollForTasks() {
     if (!res.ok) return;
     const data = await res.json();
     if (data.task) {
-      await executeTask(data.task);
+      await executeTask(data.task, data.delegation);
     }
   } catch {
     // Poll failures are silent — gateway may be temporarily unavailable
   }
 }
 
-async function executeTask(task) {
+async function executeTask(task, delegation) {
   activeTaskId = task.task_id;
   log(`Executing task: ${task.task_id} | Mode: ${task.execution_mode} | Objective: ${task.objective?.substring(0, 60)}`);
 
   try {
     if (task.execution_mode === "claude") {
-      await executeClaude(task);
+      await executeClaude(task, delegation);
     } else {
       log(`Unsupported execution mode: ${task.execution_mode}`);
       await reportResult(task.task_id, { success: false, summary: `Node runner doesn't support mode: ${task.execution_mode}` });
@@ -124,7 +125,7 @@ async function executeTask(task) {
   }
 }
 
-async function executeClaude(task) {
+async function executeClaude(task, delegation) {
   const args = [
     "-p", `# Task: ${task.task_id}\nObjective: ${task.objective}\n\n${task.instructions}`,
     "--output-format", "json",
@@ -140,6 +141,7 @@ async function executeClaude(task) {
 
   if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));
   args.push("--max-turns", "10");
+  if (delegation?.token) args.push("--append-system-prompt", delegationPrompt(GATEWAY, delegation.token));
 
   log(`Running Claude Code...`);
   const { stdout, stderr } = await execFileAsync(CLAUDE_PATH, args, {
