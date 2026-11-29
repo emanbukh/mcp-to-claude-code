@@ -52,6 +52,20 @@ export class HermesApiAdapter {
       const content = choice?.message?.content ?? "";
       const usage = data.usage;
 
+      // Hermes relays upstream provider failures as the completion text with HTTP 200
+      if (!content.trim() || /^(HTTP \d{3}:|Error code: \d{3})/.test(content.trim())) {
+        return {
+          success: false,
+          summary: content.trim() ? "Hermes provider error" : "Hermes returned an empty completion",
+          errors: content.trim() ? [redactSecrets(content.substring(0, 500))] : [],
+          usage: {
+            input_tokens: usage?.prompt_tokens,
+            output_tokens: usage?.completion_tokens,
+            duration_ms: Date.now() - startTime,
+          },
+        };
+      }
+
       return {
         success: true,
         summary: redactSecrets(content.substring(0, 500)),

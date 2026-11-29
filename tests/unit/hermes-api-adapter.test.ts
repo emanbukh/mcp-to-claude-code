@@ -230,4 +230,44 @@ describe("HermesApiAdapter", () => {
     expect(r.model).toBe("deepseek-v4-flash");
     expect(r.finish_reason).toBe("length");
   });
+
+  it("treats a provider error relayed as content as a failure", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        choices: [{ message: { content: "HTTP 400: The supported API model names are deepseek-flash, deepseek-v4-pro, but you passed anthropic/claude-opus-4.6." }, finish_reason: "stop" }],
+      }),
+    }) as any;
+
+    const adapter = new HermesApiAdapter({ apiUrl: "http://localhost:9119", apiKey: "test-key" });
+    const result = await adapter.execute(makeTask(), new AbortController().signal);
+
+    expect(result.success).toBe(false);
+    expect(result.summary).toContain("Hermes provider error");
+    expect(result.errors?.[0]).toContain("HTTP 400");
+  });
+
+  it("treats an empty completion as a failure", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }),
+    }) as any;
+
+    const adapter = new HermesApiAdapter({ apiUrl: "http://localhost:9119", apiKey: "test-key" });
+    const result = await adapter.execute(makeTask(), new AbortController().signal);
+
+    expect(result.success).toBe(false);
+  });
+
+  it("does not flag ordinary text that mentions HTTP", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: "The endpoint returns HTTP 400: Bad Request when the body is empty." }, finish_reason: "stop" }] }),
+    }) as any;
+
+    const adapter = new HermesApiAdapter({ apiUrl: "http://localhost:9119", apiKey: "test-key" });
+    const result = await adapter.execute(makeTask(), new AbortController().signal);
+
+    expect(result.success).toBe(true);
+  });
 });
