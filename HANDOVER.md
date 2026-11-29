@@ -8,6 +8,10 @@
 - iucos-hermes (Coolify service `dplcs8cnhshrisxrsneyqlpu`): now on the shared `coolify` network; gateway `HERMES_API_URL` uses port 8642 (was 9119); a one-shot `hermes-model-config` compose step runs `hermes config set model.default deepseek-flash` before the agent starts (the old default `anthropic/claude-opus-4.6` was rejected by its DeepSeek provider).
 - Mac mini: `git pull`, then restart its runner with `IUCOS_NODE_TOKEN` set, or it gets 401.
 
+## BusinessOS (2026-11-29)
+- Repo: `git.multiversity.cloud/emanbukhori/businessos` (private), integration branch `slice` (all WP02–WP18 + INT-01/02 merged, 944 tests). `main` holds only the pack import + WP01 evidence; merge `slice` after reviews.
+- Release record `evidence/pilot/release-record.md`: HOLD, unsigned (Owner + institution). Every package review pending; WP16 BLOCKED on IUC inputs I05/I06/I08/I09/I12.
+
 ## Checkpoint
 - Machine: mac-mini (192.168.0.13)
 - Branch: main
