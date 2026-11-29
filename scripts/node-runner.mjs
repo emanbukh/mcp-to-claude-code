@@ -12,6 +12,7 @@
  *   IUCOS_WORKSPACE    — Project workspace path (default: cwd)
  *   HEARTBEAT_INTERVAL — Seconds between heartbeats (default: 30)
  *   POLL_INTERVAL      — Seconds between task polls (default: 5)
+ *   CLAUDE_MODEL       — Model for tasks (default: haiku). Auth is the machine's Claude login.
  */
 
 import { execFile } from "node:child_process";
@@ -28,6 +29,7 @@ const WORKSPACE = process.env.IUCOS_WORKSPACE ?? process.cwd();
 const HEARTBEAT_INTERVAL = parseInt(process.env.HEARTBEAT_INTERVAL ?? "30", 10) * 1000;
 const POLL_INTERVAL = parseInt(process.env.POLL_INTERVAL ?? "5", 10) * 1000;
 const CLAUDE_PATH = process.env.CLAUDE_PATH ?? "/Users/eb/.local/bin/claude";
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL ?? "haiku";
 
 let running = true;
 let activeTaskId = null;
@@ -131,6 +133,7 @@ async function executeClaude(task) {
     "--strict-mcp-config",
     "--setting-sources", "project",
     "--disable-slash-commands",
+    "--model", CLAUDE_MODEL,
   ];
 
   if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));
