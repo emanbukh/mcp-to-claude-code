@@ -136,7 +136,12 @@ async function main(): Promise<void> {
     authToken: config.authToken,
     delegationManager: delegation,
   });
-  runners.set("claude", claudeAdapter.toRunner());
+  // Without a local Claude CLI (e.g. on Coolify), claude tasks queue for node runners
+  if (fs.existsSync(config.claudePath)) {
+    runners.set("claude", claudeAdapter.toRunner());
+  } else {
+    console.log(`Claude CLI not found at ${config.claudePath}; claude tasks will queue for node runners`);
+  }
 
   // Reconcile tasks from previous run
   const reconciled = taskRunner.reconcileOnStartup();
