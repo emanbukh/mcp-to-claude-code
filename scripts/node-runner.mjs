@@ -126,7 +126,11 @@ async function executeClaude(task) {
     "--output-format", "json",
     "--no-session-persistence",
     "--dangerously-skip-permissions",
-    "--bare",
+    // Not --bare: it forces ANTHROPIC_API_KEY auth. Use the machine's Claude login
+    // and isolate instead — no MCP servers, no user settings/plugins/hooks, no skills.
+    "--strict-mcp-config",
+    "--setting-sources", "project",
+    "--disable-slash-commands",
   ];
 
   if (task.budget_usd) args.push("--max-budget-usd", String(task.budget_usd));
