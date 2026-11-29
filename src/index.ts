@@ -13,7 +13,7 @@ import { TaskStore } from "./task-store.js";
 import { TaskRunner } from "./task-runner.js";
 import { mockRunner } from "./mock-runner.js";
 import { registerAllTools } from "./register-tools.js";
-import { ProjectAuth } from "./auth.js";
+import { ProjectAuth, requireNodeToken } from "./auth.js";
 import { DelegationManager } from "./delegation.js";
 import { isAllowedOrigin, isAllowedHost, redactSecrets } from "./security.js";
 import type { Config } from "./config.js";
@@ -61,6 +61,12 @@ async function main(): Promise<void> {
   if (config.liveExecutionEnabled && !config.authToken && !config.tunnelAuth) {
     console.error("FATAL: LIVE_EXECUTION_ENABLED=true requires MCP_AUTH_TOKEN or TUNNEL_AUTH=true");
     process.exit(1);
+  }
+  if (config.liveExecutionEnabled && !config.authToken) {
+    console.warn("WARNING: /mcp has no MCP_AUTH_TOKEN; only safe when reachable solely through the tunnel");
+  }
+  if (config.liveExecutionEnabled && !config.nodeToken) {
+    console.warn("WARNING: /internal/node/* has no NODE_RUNNER_TOKEN; anyone who can reach it can register or post results");
   }
 
   const available = await checkPortAvailable(config.port);
@@ -364,6 +370,9 @@ async function main(): Promise<void> {
   });
 
   // POST /internal/node/register — nodes call this on startup
+  // Node runner endpoints require X-Node-Token when NODE_RUNNER_TOKEN is set
+  app.use("/internal/node", requireNodeToken(config.nodeToken));
+
   app.post("/internal/node/register", express.json(), async (req, res) => {
     try {
       const { node_id, machine_name, os, arch, claude_available, claude_version, hermes_available, workspace_path } = req.body;

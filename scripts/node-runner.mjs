@@ -13,6 +13,7 @@
  *   HEARTBEAT_INTERVAL — Seconds between heartbeats (default: 30)
  *   POLL_INTERVAL      — Seconds between task polls (default: 5)
  *   CLAUDE_MODEL       — Model for tasks (default: haiku). Auth is the machine's Claude login.
+ *   IUCOS_NODE_TOKEN   — Sent as X-Node-Token; must match the gateway's NODE_RUNNER_TOKEN
  */
 
 import { execFile } from "node:child_process";
@@ -30,6 +31,7 @@ const HEARTBEAT_INTERVAL = parseInt(process.env.HEARTBEAT_INTERVAL ?? "30", 10) 
 const POLL_INTERVAL = parseInt(process.env.POLL_INTERVAL ?? "5", 10) * 1000;
 const CLAUDE_PATH = process.env.CLAUDE_PATH ?? "/Users/eb/.local/bin/claude";
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL ?? "haiku";
+const AUTH = process.env.IUCOS_NODE_TOKEN ? { "X-Node-Token": process.env.IUCOS_NODE_TOKEN } : {};
 
 let running = true;
 let activeTaskId = null;
@@ -61,7 +63,7 @@ async function register() {
 
   const res = await fetch(`${GATEWAY}/internal/node/register`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...AUTH },
     body: JSON.stringify(body),
   });
 
@@ -75,7 +77,7 @@ async function heartbeat() {
   try {
     const res = await fetch(`${GATEWAY}/internal/node/heartbeat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...AUTH },
       body: JSON.stringify({ node_id: NODE_ID }),
     });
     if (!res.ok) {
@@ -92,7 +94,7 @@ async function pollForTasks() {
   if (activeTaskId) return; // Already executing
 
   try {
-    const res = await fetch(`${GATEWAY}/internal/node/poll?node_id=${NODE_ID}`);
+    const res = await fetch(`${GATEWAY}/internal/node/poll?node_id=${NODE_ID}`, { headers: AUTH });
     if (!res.ok) return;
     const data = await res.json();
     if (data.task) {
@@ -174,7 +176,7 @@ async function reportResult(taskId, result) {
   try {
     await fetch(`${GATEWAY}/internal/node/result`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...AUTH },
       body: JSON.stringify({ node_id: NODE_ID, task_id: taskId, ...result }),
     });
   } catch (err) {
@@ -209,7 +211,7 @@ async function main() {
     // Deregister
     fetch(`${GATEWAY}/internal/node/heartbeat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...AUTH },
       body: JSON.stringify({ node_id: NODE_ID, status: "OFFLINE" }),
     }).catch(() => {}).finally(() => process.exit(0));
   };

@@ -1,4 +1,25 @@
 import Database from "better-sqlite3";
+import { timingSafeEqual } from "node:crypto";
+import type { RequestHandler } from "express";
+
+/**
+ * Guards node-runner endpoints with a shared X-Node-Token.
+ * If no token is configured, all requests are allowed (local dev mode).
+ */
+export function requireNodeToken(expected: string | null): RequestHandler {
+  const want = expected ? Buffer.from(expected) : null;
+  return (req, res, next) => {
+    if (!want) { next(); return; }
+    const got = req.headers["x-node-token"];
+    if (typeof got !== "string" || !got) { res.status(401).json({ error: "Missing X-Node-Token header" }); return; }
+    const buf = Buffer.from(got);
+    if (buf.length !== want.length || !timingSafeEqual(buf, want)) {
+      res.status(403).json({ error: "Invalid node token" });
+      return;
+    }
+    next();
+  };
+}
 
 export interface ProjectRegistration {
   project_id: string;
