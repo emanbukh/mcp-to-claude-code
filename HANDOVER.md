@@ -4,7 +4,8 @@
 - Gateway auth: Coolify `iucos-gateway` now has `MCP_AUTH_TOKEN` (required as `Authorization: Bearer` on `/mcp`) and `NODE_RUNNER_TOKEN` (required as `X-Node-Token` on `/internal/node/*`). Values are in the MacBook Keychain (`iucos-mcp-auth-token`, `iucos-node-runner-token`) and in Coolify env. Any MCP client (ChatGPT connector, tunnel) must now send the bearer token.
 - Node runner: uses the machine's Claude login (no `--bare`, no API key), Haiku by default, sends `IUCOS_NODE_TOKEN`. Start: `IUCOS_NODE_TOKEN=<token> IUCOS_NODE_ID=<id> CLAUDE_PATH=<path> node scripts/node-runner.mjs`.
 - Routing fix: the gateway only runs claude tasks locally when the CLI exists; on Coolify they queue for node runners. Verified end-to-end (gateway → MacBook runner → Haiku → E2E_OK).
-- Not yet done: Hermes delegation from node-runner tasks (runner prompts carry no delegation token or gateway URL).
+- Hermes delegation from node-runner tasks: DONE and verified live (MacBook Claude → gateway /internal/delegate → iucos-hermes → `HERMES_PONG`). Poll marks the task RUNNING atomically and returns a task-scoped delegation token; the runner adds the delegation interface to Claude's system prompt.
+- iucos-hermes (Coolify service `dplcs8cnhshrisxrsneyqlpu`): now on the shared `coolify` network; gateway `HERMES_API_URL` uses port 8642 (was 9119); a one-shot `hermes-model-config` compose step runs `hermes config set model.default deepseek-flash` before the agent starts (the old default `anthropic/claude-opus-4.6` was rejected by its DeepSeek provider).
 - Mac mini: `git pull`, then restart its runner with `IUCOS_NODE_TOKEN` set, or it gets 401.
 
 ## Checkpoint
