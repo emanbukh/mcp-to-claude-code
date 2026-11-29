@@ -81,9 +81,10 @@ async function heartbeat() {
       headers: { "Content-Type": "application/json", ...AUTH },
       body: JSON.stringify({ node_id: NODE_ID }),
     });
-    if (!res.ok) {
-      log(`Heartbeat failed: ${res.status}`);
-      // Try to re-register
+    // A restarted gateway forgets nodes and answers 200 {ok:false}; re-register then too
+    const known = res.ok && (await res.json().catch(() => ({})))?.ok === true;
+    if (!known) {
+      log(`Heartbeat not acknowledged (${res.status}); re-registering`);
       await register();
     }
   } catch (err) {
