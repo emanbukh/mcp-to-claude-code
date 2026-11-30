@@ -11,6 +11,8 @@
 ## BusinessOS (2026-11-29)
 - Repo: `git.multiversity.cloud/emanbukhori/businessos` (private), integration branch `slice` (all WP02–WP18 + INT-01/02 merged, 944 tests). `main` holds only the pack import + WP01 evidence; merge `slice` after reviews.
 - Release record `evidence/pilot/release-record.md`: HOLD, unsigned (Owner + institution). Every package review pending; WP16 BLOCKED on IUC inputs I05/I06/I08/I09/I12.
+- 2026-11-30: UI rebuilt on Tailwind v4 + shadcn/ui with M3 tokens and the approved macOS-style desktop (UI-01, UI-02). MODEL-01 added a configurable SLT tolerance (fictional 0 h → QA disposition, awaiting I06) and the IUC Table 4 hybrid structure. `slice` @ 5107c9a: 984 tests, browser 13, a11y 23. Research: `docs/research/BusinessOS IUC pilot readiness.md`.
+- Run locally: `cd ~/businessos && npm ci && npm run dev:workspace` → http://127.0.0.1:5173/ (synthetic, in-memory).
 
 ## Checkpoint
 - Machine: mac-mini (192.168.0.13)
