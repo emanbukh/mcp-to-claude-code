@@ -1,0 +1,4 @@
+- [Infra map](infra-map.md) — Coolify UUIDs, Gitea repos, Keychain secret names, local paths
+- [Node runner auth](node-runner-auth.md) — runner uses Claude login + Haiku, X-Node-Token; no API key
+- [BusinessOS status](businessos-status.md) — all WPs + teaching docs D1–D6 on `slice` @ b7768ce, release HOLD, reviews pending
+- [IUC real Table 4 structure](iuc-real-table4-structure.md) — real MBA Table 4 layout; approved SLT variance ≠ 0; student data off-limits

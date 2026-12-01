@@ -1,5 +1,36 @@
 # Development Handover
 
+## START HERE — checkpoint 2026-12-02 (MacBook → Mac mini)
+
+**Get the state onto this machine:**
+1. `cd ~/mcp-to-claude-code && git pull`
+2. `cd ~/businessos && git fetch && git checkout slice && git pull && npm ci`. The repo is `git.multiversity.cloud/emanbukhori/businessos`; clone it if it's missing.
+3. Copy the memory snapshot: `cp docs/claude-memory/{MEMORY,businessos-status,infra-map,node-runner-auth,iuc-real-table4-structure}.md ~/.claude/projects/-Users-<user>-mcp-to-claude-code/memory/`
+
+**Read, in order:**
+1. This file.
+2. **`~/businessos/docs/handover/2026-12-02-handover.md`**, the full BusinessOS state, conventions and open items.
+3. `~/businessos/CLAUDE.md` and `AGENTS.md`.
+
+**What was happening:**
+- BusinessOS Course Design was built work package by work package on synthetic data.
+- The teaching-documents plan (WP-D1..D6: resources, course outline, lesson plan, assessment brief, slides with `.pptx`, and the Documents screen with impact) is **complete**. It is merged on `slice` @ `b7768ce`, with the handover commit `3b4a78d` on top.
+- Gates at `b7768ce`: 1583 tests ×2, browser 36/36, a11y 67/67.
+- Release stays **HOLD**: every reviewer decision is pending for the owner and IUC QA.
+- The user guide is a private Artifact: https://claude.ai/artifact/2vVEs1SoqU22dpcLhWbULN
+
+**Nothing is running that needs carrying over.** On the MacBook only, a node runner (`scripts/node-runner.mjs`) and the demo server are running.
+
+**Next:** ask the owner which comes first:
+- (a) the Cloudflare preview deploy plus a storage adapter, which needs their approval, account and token;
+- (b) BusinessOS technical follow-ups;
+- (c) sending the IUC QA request.
+
+**Still on the owner:**
+- Rotate the exposed Coolify and Gitea tokens.
+- Add the bearer token to the ChatGPT connector.
+- On this Mac mini: restart the node runner with `IUCOS_NODE_TOKEN`, or it gets a 401.
+
 ## Update 2026-11-29 (MacBook)
 - Gateway auth: Coolify `iucos-gateway` now has `MCP_AUTH_TOKEN` (required as `Authorization: Bearer` on `/mcp`) and `NODE_RUNNER_TOKEN` (required as `X-Node-Token` on `/internal/node/*`). Values are in the MacBook Keychain (`iucos-mcp-auth-token`, `iucos-node-runner-token`) and in Coolify env. Any MCP client (ChatGPT connector, tunnel) must now send the bearer token.
 - Node runner: uses the machine's Claude login (no `--bare`, no API key), Haiku by default, sends `IUCOS_NODE_TOKEN`. Start: `IUCOS_NODE_TOKEN=<token> IUCOS_NODE_ID=<id> CLAUDE_PATH=<path> node scripts/node-runner.mjs`.
